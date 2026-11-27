@@ -1,0 +1,743 @@
+/* ============================================================
+   Orbit IPTV — webOS 3.0 stylesheet
+   Design language: pure black #000, white elements, 2px white
+   hairline dividers, #141414 panels, magenta #ff2d78 focus.
+   NO gradients, NO shadows, NO blur, NO CSS variables, NO flex gap,
+   NO clamp. Animations: transform/opacity only, 120-220ms.
+   ============================================================ */
+
+html, body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  background: #000000;
+  overflow: hidden;
+  color: #ffffff;
+  font-family: "LG Smart UI", "Inter", "Roboto", "Helvetica Neue", Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: rgba(0,0,0,0);
+}
+
+body.hide-cursor { cursor: none; }
+
+* { box-sizing: border-box; outline: none; }
+
+button {
+  font-family: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  cursor: pointer;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+img { -webkit-user-drag: none; border: 0; }
+
+/* ---------- stage: 1920x1080 design box, scaled to fit ---------- */
+#stage {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1920px;
+  height: 1080px;
+  background: #000000;
+  overflow: hidden;
+  -webkit-transform-origin: 0 0;
+  transform-origin: 0 0;
+}
+
+/* ---------- screens ---------- */
+.screen {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1920px;
+  height: 1080px;
+  background: #000000;
+  opacity: 0;
+  visibility: hidden;
+  z-index: 1;
+  -webkit-transition: opacity 180ms linear;
+  transition: opacity 180ms linear;
+}
+.screen.is-active {
+  opacity: 1;
+  visibility: visible;
+  z-index: 2;
+}
+
+/* ---------- hairline dividers ---------- */
+.hdiv {
+  position: absolute;
+  left: 0;
+  width: 1920px;
+  height: 2px;
+  background: #ffffff;
+  z-index: 5;
+  -webkit-transition: opacity 220ms linear;
+  transition: opacity 220ms linear;
+}
+.hdiv-hdr  { top: 96px; }
+.hdiv-ctl  { bottom: 120px; }
+.hdiv-foot { bottom: 96px; }
+
+/* ---------- автоскрытие интерфейса во время просмотра ----------
+   #stage.ui-off ставит app.js после 5 с бездействия, когда идёт видео.
+   Любая клавиша/движение мыши возвращают интерфейс. */
+.hdr, .ctlbar {
+  -webkit-transition: opacity 220ms linear;
+  transition: opacity 220ms linear;
+}
+#stage.ui-off .hdr,
+#stage.ui-off .ctlbar,
+#stage.ui-off .hdiv {
+  opacity: 0;
+  /* visibility здесь намеренно НЕ трогаем: в Chromium 38 `visibility`
+     не анимируется и элементы исчезали бы без плавного затухания.
+     opacity 0 + pointer-events: none даёт тот же эффект без перехвата кликов. */
+  pointer-events: none;
+}
+
+/* ============================================================
+   HEADER (shared by player + channel panel)
+   ============================================================ */
+.hdr {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1920px;
+  height: 96px;
+  background: #141414;
+  z-index: 6;
+}
+.hdr-left {
+  position: absolute;
+  left: 64px;
+  top: 0;
+  height: 96px;
+  line-height: 96px;
+  white-space: nowrap;
+}
+.hdr-right {
+  position: absolute;
+  right: 56px;
+  top: 0;
+  height: 96px;
+  white-space: nowrap;
+}
+
+.hbtn {
+  display: inline-block;
+  vertical-align: middle;
+  width: 72px;
+  height: 72px;
+  margin: 12px 0 0 16px;
+  border-radius: 18px;
+  background: rgba(255,255,255,0);
+  color: #ffffff;
+  line-height: 0;
+  position: relative;
+  -webkit-transition: background-color 140ms linear;
+  transition: background-color 140ms linear;
+}
+.hbtn svg {
+  display: block;
+  width: 48px;
+  height: 48px;
+  margin: 12px auto 0;
+}
+.hbtn.is-focused { background: #ff2d78; }
+
+.hbtn-foot { margin: 12px 0 0 0; }
+
+.mascot-sm {
+  display: inline-block;
+  vertical-align: middle;
+  width: 56px;
+  height: 56px;
+  margin-top: -4px;
+}
+
+/* quality badge (player header, left) */
+.qbadge {
+  display: inline-block;
+  vertical-align: middle;
+  height: 52px;
+  line-height: 48px;
+  padding: 0 24px;
+  margin-top: 22px;
+  border: 2px solid #ffffff;
+  border-radius: 26px;
+  background: rgba(255,255,255,0);
+  color: #ffffff;
+  font-size: 28px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  -webkit-transition: background-color 140ms linear, border-color 140ms linear;
+  transition: background-color 140ms linear, border-color 140ms linear;
+}
+.qbadge.is-focused {
+  background: #ff2d78;
+  border-color: #ff2d78;
+}
+
+.hdr-name {
+  display: inline-block;
+  vertical-align: middle;
+  margin-left: 28px;
+  font-size: 30px;
+  font-weight: 700;
+  letter-spacing: 0.10em;
+  text-transform: uppercase;
+  color: #ffffff;
+  opacity: 0.85;
+}
+
+/* ============================================================
+   TV-0  SPLASH
+   ============================================================ */
+.splash-inner {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1920px;
+  height: 1080px;
+}
+.splash-mascot {
+  position: absolute;
+  left: 50%;
+  top: 386px;
+  width: 360px;
+  height: 360px;
+  margin-left: -180px;
+}
+.splash-mascot img {
+  display: block;
+  width: 360px;
+  height: 360px;
+}
+.splash-word {
+  position: absolute;
+  left: 0;
+  top: 776px;
+  width: 1920px;
+  text-align: center;
+  font-size: 128px;
+  line-height: 128px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  color: #ffffff;
+}
+
+/* ============================================================
+   TV-2  PLAYER
+   ============================================================ */
+#video-wrap {
+  position: absolute;
+  left: 0;
+  top: 98px;
+  width: 1920px;
+  height: 860px;
+  background: #000000;
+  overflow: hidden;
+  z-index: 3;
+}
+
+#video {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1920px;
+  height: 860px;
+  background: #000000;
+  -o-object-fit: contain;
+  object-fit: contain;
+  display: block;
+}
+
+/* ---------- aperture spinner (rotates while loading/buffering) ---------- */
+.spinner {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 140px;
+  height: 140px;
+  margin: -70px 0 0 -70px;
+  z-index: 20;
+  opacity: 0;
+  visibility: hidden;
+  -webkit-transition: opacity 160ms linear;
+  transition: opacity 160ms linear;
+}
+.spinner.is-on {
+  opacity: 1;
+  visibility: visible;
+}
+.spinner svg {
+  display: block;
+  width: 140px;
+  height: 140px;
+  -webkit-animation: orbit-spin 1.15s linear infinite;
+  animation: orbit-spin 1.15s linear infinite;
+}
+@-webkit-keyframes orbit-spin {
+  from { -webkit-transform: rotate(0deg); }
+  to   { -webkit-transform: rotate(360deg); }
+}
+@keyframes orbit-spin {
+  from { transform: rotate(0deg); }
+  to   { transform: rotate(360deg); }
+}
+
+/* ---------- channel banner ---------- */
+.banner {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 720px;
+  height: 168px;
+  background: #141414;
+  border-top: 2px solid #ffffff;
+  z-index: 18;
+  opacity: 0;
+  visibility: hidden;
+  -webkit-transform: translate3d(0, 16px, 0);
+  transform: translate3d(0, 16px, 0);
+  -webkit-transition: opacity 180ms linear, -webkit-transform 180ms linear;
+  transition: opacity 180ms linear, transform 180ms linear;
+}
+.banner.is-on {
+  opacity: 1;
+  visibility: visible;
+  -webkit-transform: translate3d(0, 0, 0);
+  transform: translate3d(0, 0, 0);
+}
+.banner-num {
+  position: absolute;
+  left: 48px;
+  top: 34px;
+  width: 130px;
+  font-size: 84px;
+  line-height: 84px;
+  font-weight: 900;
+  letter-spacing: 0.02em;
+  color: #ffffff;
+}
+.banner-txt {
+  position: absolute;
+  left: 190px;
+  top: 44px;
+  right: 32px;
+}
+.banner-name {
+  font-size: 40px;
+  line-height: 44px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.banner-sub {
+  margin-top: 8px;
+  font-size: 24px;
+  line-height: 26px;
+  font-weight: 400;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: rgba(255,255,255,0.62);
+}
+
+/* ---------- error card ---------- */
+.errcard {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 760px;
+  height: 320px;
+  margin: -160px 0 0 -380px;
+  background: #141414;
+  border-top: 2px solid #ffffff;
+  border-bottom: 2px solid #ffffff;
+  z-index: 24;
+  opacity: 0;
+  visibility: hidden;
+  -webkit-transition: opacity 160ms linear;
+  transition: opacity 160ms linear;
+}
+.errcard.is-on {
+  opacity: 1;
+  visibility: visible;
+}
+.errcard-tech {
+  position: absolute;
+  left: 0;
+  bottom: 26px;
+  width: 760px;
+  text-align: center;
+  font-size: 18px;
+  line-height: 22px;
+  letter-spacing: 0.04em;
+  color: #7a7a7a;
+}
+.errcard-title {
+  position: absolute;
+  left: 0;
+  top: 66px;
+  width: 760px;
+  text-align: center;
+  font-size: 44px;
+  line-height: 44px;
+  font-weight: 900;
+  letter-spacing: 0.10em;
+  color: #ffffff;
+}
+.errcard-sub {
+  position: absolute;
+  left: 0;
+  top: 130px;
+  width: 760px;
+  text-align: center;
+  font-size: 24px;
+  line-height: 26px;
+  letter-spacing: 0.06em;
+  color: rgba(255,255,255,0.62);
+}
+.rbtn {
+  position: absolute;
+  left: 50%;
+  top: 196px;
+  width: 300px;
+  height: 76px;
+  margin-left: -150px;
+  border: 2px solid #ffffff;
+  border-radius: 38px;
+  background: rgba(255,255,255,0);
+  color: #ffffff;
+  font-size: 28px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  -webkit-transition: background-color 140ms linear, border-color 140ms linear;
+  transition: background-color 140ms linear, border-color 140ms linear;
+}
+.rbtn.is-focused {
+  background: #ff2d78;
+  border-color: #ff2d78;
+}
+
+/* ---------- toast ---------- */
+.toast {
+  position: absolute;
+  left: 50%;
+  top: 56px;
+  width: 720px;
+  margin-left: -360px;
+  padding: 20px 0;
+  text-align: center;
+  background: #141414;
+  border: 2px solid #ffffff;
+  border-radius: 18px;
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: #ffffff;
+  z-index: 40;
+  opacity: 0;
+  visibility: hidden;
+  -webkit-transform: translate3d(0, -12px, 0);
+  transform: translate3d(0, -12px, 0);
+  -webkit-transition: opacity 160ms linear, -webkit-transform 160ms linear;
+  transition: opacity 160ms linear, transform 160ms linear;
+}
+.toast.is-on {
+  opacity: 1;
+  visibility: visible;
+  -webkit-transform: translate3d(0, 0, 0);
+  transform: translate3d(0, 0, 0);
+}
+
+/* ---------- bottom control bar ---------- */
+.ctlbar {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 1920px;
+  height: 120px;
+  background: #141414;
+  z-index: 6;
+}
+.ctl {
+  position: absolute;
+  top: 14px;
+  width: 124px;
+  height: 92px;
+  border-radius: 20px;
+  background: rgba(255,255,255,0);
+  color: #ffffff;
+  line-height: 0;
+  -webkit-transition: background-color 140ms linear;
+  transition: background-color 140ms linear;
+}
+.ctl svg {
+  display: block;
+  width: 76px;
+  height: 76px;
+  margin: 8px auto 0;
+}
+.ctl.is-focused { background: #ff2d78; }
+
+/* home left / pause center / list right */
+#ctl-home { left: 88px; }
+#ctl-play { left: 898px; }
+#ctl-list { left: 1708px; }
+
+/* ============================================================
+   TV-3  QUALITY TRAY  (+ settings tray, same language)
+   ============================================================ */
+.tray {
+  position: absolute;
+  top: 152px;
+  z-index: 15;
+  opacity: 0;
+  visibility: hidden;
+  -webkit-transition: opacity 160ms linear, -webkit-transform 160ms linear;
+  transition: opacity 160ms linear, transform 160ms linear;
+}
+.tray.is-on {
+  opacity: 1;
+  visibility: visible;
+}
+.tray-right {
+  right: 72px;
+  -webkit-transform: translate3d(24px, 0, 0);
+  transform: translate3d(24px, 0, 0);
+}
+.tray-right.is-on {
+  -webkit-transform: translate3d(0, 0, 0);
+  transform: translate3d(0, 0, 0);
+}
+.tray-left {
+  left: 72px;
+  -webkit-transform: translate3d(-24px, 0, 0);
+  transform: translate3d(-24px, 0, 0);
+}
+.tray-left.is-on {
+  -webkit-transform: translate3d(0, 0, 0);
+  transform: translate3d(0, 0, 0);
+}
+
+.tray-inner {
+  background: #ffffff;
+  border-radius: 32px;
+  padding: 16px;
+  width: 392px;
+}
+
+.q-pill {
+  display: block;
+  position: relative;
+  width: 360px;
+  height: 88px;
+  margin: 0;
+  border: 6px solid #000000;
+  border-radius: 28px;
+  background: #000000;
+  color: #ffffff;
+  text-align: left;
+  -webkit-transition: border-color 140ms linear;
+  transition: border-color 140ms linear;
+}
+.q-pill + .q-pill { margin-top: 10px; }
+.q-pill.is-focused { border-color: #ff2d78; }
+
+.q-check {
+  position: absolute;
+  left: 22px;
+  top: 16px;
+  width: 44px;
+  height: 44px;
+  opacity: 0;
+  visibility: hidden;
+  color: #ffffff;
+}
+.q-check svg { width: 44px; height: 44px; display: block; }
+.q-check svg * { stroke: #ffffff; }
+.q-pill.is-current .q-check { opacity: 1; visibility: visible; }
+
+.q-label {
+  position: absolute;
+  left: 84px;
+  top: 0;
+  height: 76px;
+  line-height: 76px;
+  font-size: 38px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: #ffffff;
+}
+.q-pill.no-check .q-label { left: 40px; }
+
+.q-value {
+  position: absolute;
+  right: 34px;
+  top: 0;
+  height: 76px;
+  line-height: 76px;
+  font-size: 30px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: rgba(255,255,255,0.70);
+}
+
+/* качество, которого у канала нет (резолвер уведёт на другой поток) */
+.q-pill.is-off .q-label,
+.q-pill.is-off .q-value { opacity: 0.40; }
+
+/* ============================================================
+   TV-1  CHANNEL PANEL
+   ============================================================ */
+#rail-viewport {
+  position: absolute;
+  left: 0;
+  top: 98px;
+  width: 1920px;
+  height: 786px;
+  overflow: hidden;
+  z-index: 3;
+}
+
+#rail {
+  position: absolute;
+  left: 0;
+  top: 242px;
+  height: 302px;
+  white-space: nowrap;
+  -webkit-transition: -webkit-transform 200ms ease-out;
+  transition: transform 200ms ease-out;
+}
+
+.card {
+  display: inline-block;
+  vertical-align: top;
+  position: relative;
+  width: 300px;
+  height: 300px;
+  padding: 7px;
+  border: 7px solid rgba(0,0,0,0);
+  border-radius: 38px;
+  white-space: normal;
+  -webkit-transition: border-color 140ms linear;
+  transition: border-color 140ms linear;
+}
+.card + .card { margin-left: 56px; }
+.card.is-focused { border-color: #ff2d78; }
+
+.card-in {
+  position: relative;
+  width: 272px;
+  height: 272px;
+  border-radius: 26px;
+  overflow: hidden;
+  background: #141414;
+}
+
+.card-logo {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 272px;
+  height: 272px;
+  -o-object-fit: contain;
+  object-fit: contain;
+  display: none;
+}
+.card.has-logo .card-logo { display: block; }
+
+.card-txt {
+  position: absolute;
+  left: 12px;
+  top: 0;
+  width: 248px;
+  height: 272px;
+  line-height: 272px;
+  text-align: center;
+  font-size: 44px;
+  font-weight: 900;
+  letter-spacing: 0.02em;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.card.has-logo .card-txt { display: none; }
+
+.card-num {
+  position: absolute;
+  left: 20px;
+  bottom: 16px;
+  font-size: 22px;
+  line-height: 22px;
+  font-weight: 700;
+  letter-spacing: 0.10em;
+  color: rgba(255,255,255,0.62);
+}
+
+#panel-foot {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 1920px;
+  height: 96px;
+  background: #141414;
+  z-index: 6;
+}
+#btn-settings { position: absolute; right: 56px; top: 0; }
+
+.panel-empty {
+  position: absolute;
+  left: 0;
+  top: 440px;
+  width: 1920px;
+  text-align: center;
+  display: none;
+  z-index: 4;
+}
+.panel-empty.is-on { display: block; }
+.panel-empty-title {
+  font-size: 44px;
+  font-weight: 900;
+  letter-spacing: 0.12em;
+  color: #ffffff;
+}
+.panel-empty-sub {
+  margin-top: 18px;
+  font-size: 24px;
+  letter-spacing: 0.06em;
+  color: rgba(255,255,255,0.62);
+}
+
+/* ============================================================
+   preload / tuning
+   ============================================================ */
+#stage.tuning .screen { -webkit-transition: none; transition: none; }
+
+/* Анимации ВЫКЛ: гасим все переходы и анимации, кроме спиннера загрузки.
+   Важно: :not() со сложным аргументом понимают только движки с Selectors 4.
+   На webOS 3.0 (Chromium 38) такое правило отбрасывается целиком, поэтому
+   целиком, поэтому исключение сделано вторым правилом с !important,
+   а не через :not(). */
+html.no-anim * {
+  -webkit-transition: none !important;
+  transition: none !important;
+  -webkit-animation: none !important;
+  animation: none !important;
+}
+html.no-anim .spinner svg {
+  -webkit-animation: orbit-spin 1.15s linear infinite !important;
+  animation: orbit-spin 1.15s linear infinite !important;
+}

@@ -1,0 +1,59 @@
+#EXTM3U url-tvg="https://iptvx.one/epg/epg.xml.gz"
+#PLAYLIST:IPTVru
+# =============================================================================
+# Orbit IPTV — образец плейлиста / sample playlist
+#
+# КАК ПОЛЬЗОВАТЬСЯ: скопируйте этот файл, вставьте свои каналы по образцу ниже
+# и укажите свой файл вместо assets/playlists/sample.m3u.
+#
+# ФОРМАТ ОДНОГО КАНАЛА — две строки:
+#
+#   #EXTINF:-1 tvg-id="ID" tvg-logo="ССЫЛКА НА ЛОГОТИП" group-title="ГРУППА",НАЗВАНИЕ
+#   АДРЕС ПОТОКА
+#
+#   * порядок атрибутов любой, кавычки " или ';
+#   * в атрибутах допустимы пробелы и слэши;
+#   * НАЗВАНИЕ — всё, что стоит после ПЕРВОЙ запятой вне кавычек. Запятые
+#     внутри названия разрешены ("НТВ, HD" останется целиком);
+#   * атрибуты не обязательны: подойдёт и "#EXTINF:-1,Название";
+#   * группа (group-title) выводится в подписи баннера, логотип — в списке;
+#   * качество берётся из названия или из адреса: 1080 / 720 / 480.
+#     Без цифры в названии канал помечается как AUTO, и плеер играет то,
+#     что отдаёт сервер;
+#   * если качеств несколько, добавьте по строке #EXTINF на каждый вариант —
+#     launcher объединит их в один канал с потоками 1080/720/480;
+#   * строки, начинающиеся с "#", — комментарии, они игнорируются;
+#     пустые строки тоже игнорируются;
+#   * строка с адресом БЕЗ предшествующего #EXTINF тоже работает: канал
+#     получает имя из имени файла в адресе (mono.m3u8 -> "mono");
+#   * прямой файл .mp4 подходит как запасной вариант воспроизведения.
+# =============================================================================
+
+# --- НТВ: реальные записи из папки m3u/ -------------------------------------
+#EXTINF:-1 tvg-id="ntv" tvg-logo="https://iptvx.one/picons/ntv.png" group-title="Общественные",НТВ (HD)
+http://cdn2.ntv.ru/ntv0_hd/playlist.m3u8
+
+# Вариант 720p записан в исходном файле одной строкой без #EXTINF.
+https://cdn.ntv.ru/ntv0_foreign/tracks-v1a1/mono.m3u8
+
+# --- Тестовые потоки (проверены 2026-11-25, все HTTP 200) -------------------
+#EXTINF:-1 tvg-id="mux.x36xhzz" tvg-logo="https://test-streams.mux.dev/mux-logo.png" group-title="Тесты",Mux x36xhzz
+https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8
+
+#EXTINF:-1 tvg-id="apple.bipbop" tvg-logo="" group-title="Тесты",Apple BipBop Advanced (TS)
+https://devstreaming-cdn.apple.com/videos/streaming/examples/img_bipbop_adv_example_ts/master.m3u8
+
+#EXTINF:-1 tvg-id="mux.tosismc" group-title="Тесты",Mux ToS ISMC
+https://test-streams.mux.dev/tos_ismc/main.m3u8
+
+# --- Пример канала со всеми атрибутами и явным качеством --------------------
+#EXTINF:-1 tvg-id="example.720" tvg-logo="assets/logos/example.png" group-title="Примеры",Пример канала 720p
+https://test-streams.mux.dev/pts_shift/master.m3u8
+
+# --- Прямой файл .mp4 (запасной вариант воспроизведения) --------------------
+# Адрес .mp4 тоже можно ставить строкой канала: он попадёт в channel.mp4
+# и сработает, если HLS недоступен.
+# Проверка 2026-11-25: HTTP 403 (Google закрыл публичный доступ), поэтому
+# строка закомментирована — оставлена как образец формата.
+# #EXTINF:-1 tvg-id="demo.mp4" group-title="Тесты",Big Buck Bunny (MP4)
+# https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4

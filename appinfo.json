@@ -1,0 +1,21 @@
+{
+  "id": "com.orbit.iptv",
+  "version": "0.1.0",
+  "vendor": "Potato",
+  "type": "web",
+  "main": "index.html",
+  "title": "Potato IPTV",
+  "appDescription": "IPTV для LG webOS: каналы, HLS, пульт",
+  "icon": "assets/appicon/icon-80.png",
+  "largeIcon": "assets/appicon/icon-130.png",
+  "iconColor": "#000000",
+  "splashBackground": "assets/splash.png",
+  "bgColor": "#000000",
+  "minVersion": "3.0.0",
+  "resolution": "1920x1080",
+  "disableBackHistoryAPI": true,
+  "requiredPermissions": [
+    "networkconfig.query",
+    "application.launcher"
+  ]
+}

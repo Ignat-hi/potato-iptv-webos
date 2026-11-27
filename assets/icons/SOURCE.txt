@@ -1,0 +1,34 @@
+assets/icons/ - provenance of the raw icon sources for js/icons.js
+
+Library : Lucide (https://lucide.dev) via lucide-static@1.80.0
+Licence : ISC (Lucide ships ISC, not MIT; the header of every downloaded file says so)
+URL     : https://unpkg.com/lucide-static@1.80.0/icons/<name>.svg
+Format  : untouched downloads, original Lucide file names, 24x24, stroke 2, currentColor
+
+OrbitIcons key file                 bytes    sha256
+home           house.svg            459      902a7fc7ee034a92ce63148115095309b3c2ce8301d16ebcfe353f66d9c82673
+pause          pause.svg            389      30359a9c942c3f10c5bebd32ee3524e970cd728ffb5855c85c42238c49c43c8a
+play           play.svg             381      e8b67e8da67b5d800d3996acfccc02339f458ba6e06350833c95c30c5348818d
+list           list-video.svg       471      608c15a7bf6eb906880d0d2455266fb00c6e27134fa14a75b0357d732a521741
+close          x.svg                332      eff3445da2012ef4ea02af5750c6c3113da134fb7493a2eb1f738465735ef179
+plus           plus.svg             331      69229d4aefddaf33d405502e886145e9784f45afa2e51dd252c204b17305365b
+search         search.svg           352      320d099294c87d19cf0b262cbe254966ea78f4c138a4d37eabaf907421127a3a
+volume         volume-2.svg         555      767bf7869252e48b3e8fb2e8e74cb0272ac943923d9b4eff39d8fa24177623db
+mute           volume-x.svg         522      1ecbe1a1b6b2d2d687b82b03266b4d6070e23971640699390f84a3d925d94be8
+check          check.svg            315      ebecdd349b10a38b71359048d14b75e1301927664631c6b789b36af213052428
+refresh        refresh-cw.svg       473      21544fdbb27686e36e515e7c850fa68e42ef4a418d204cbc5faca11d0131328c
+settings       settings.svg         665      95bdedeeb3b43fd76303bbd45f59e9d831fbc8dbdb04e205e47efedc50f17d2c
+wifi0          wifi-zero.svg        314      2738fd0e32911d324ad5b84d8fc17936d20af7f7f53517aad8a539c452e855a2
+wifi1          wifi-low.svg         354      823d5d7333ccff85f7572543f3ee49901b26d17340571299e6115df5da9590ce
+wifi2          wifi-high.svg        397      89a7f32feea1ed13236650df4585ec19aa94cae98f33d45a7455bd8742d96f40
+wifi3          wifi.svg             432      9c6e78e4e31c6193bf84a77853eed7b8c51f8a743c296d88f50155301e3cc3aa
+wifiOff        wifi-off.svg         573      3fff17c7b47b9686e830b4734dae54d11ad2fdcf37d59ae5dd2ee4ab784cae19
+chevronUp      chevron-up.svg       319      3e7e72732113cca3dd7dd6debf4e8f1d58bbd213a9227926f75cc3242573726f
+chevronDown    chevron-down.svg     319      417a4d6af8b27b1adf3fc83a5c2133233623adc708eb7bf48bfb058ff7118b0e
+sun            sun.svg              559      1622e93ff5c0d760018205f3354691ba609422b0a3e02e3a6c971c3b3c520e0f
+power          power.svg            352      1a0a450209003c74d53fe768a80b46be1014c64faf0fdb0a32cb5438bc4c07a5
+
+wifi4 is not a download: it is the complete Lucide wifi fan (dot + r5 + r10 + r15 arcs,
+centre (12,20)) uniformly scaled x1.12 about that same centre. The dot keeps its exact
+coordinates, the angular span and the 2px stroke are unchanged. Lucide defines only three
+concentric wifi radii, so a fourth level has no source geometry to copy.

@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>Potato IPTV</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+<div id="stage">
+
+  <!-- ============================================================
+       TV-0  SPLASH
+       ============================================================ -->
+  <section id="screen-splash" class="screen is-active">
+    <div class="splash-inner">
+      <div class="splash-mascot">
+        <img id="splash-mascot-img" src="assets/mascot.svg" alt="">
+      </div>
+      <div class="splash-word">POTATO IPTV</div>
+    </div>
+  </section>
+
+  <!-- ============================================================
+       TV-2  PLAYER
+       ============================================================ -->
+  <section id="screen-player" class="screen">
+
+    <header class="hdr">
+      <div class="hdr-left">
+        <button id="badge-quality" class="qbadge fz-header" type="button">1080p</button>
+        <span id="hdr-channel" class="hdr-name"></span>
+      </div>
+      <div class="hdr-right">
+        <button id="btn-wifi" class="hbtn" type="button" aria-label="Сеть"></button>
+        <button id="btn-mute" class="hbtn fz-header" type="button" aria-label="Звук"></button>
+      </div>
+    </header>
+    <div class="hdiv hdiv-hdr"></div>
+
+    <div id="video-wrap">
+      <video id="video" preload="auto" autoplay playsinline webkit-playsinline></video>
+
+      <div id="spinner" class="spinner">
+        <svg viewBox="0 0 64 64" width="140" height="140" aria-hidden="true">
+          <g fill="#ffffff">
+            <path d="M60,32 A28,28 0 0 1 53.45,50 L41.96,40.36 A13,13 0 0 0 45,32 Z"/>
+            <path d="M60,32 A28,28 0 0 1 53.45,50 L41.96,40.36 A13,13 0 0 0 45,32 Z" transform="rotate(60 32 32)"/>
+            <path d="M60,32 A28,28 0 0 1 53.45,50 L41.96,40.36 A13,13 0 0 0 45,32 Z" transform="rotate(120 32 32)"/>
+            <path d="M60,32 A28,28 0 0 1 53.45,50 L41.96,40.36 A13,13 0 0 0 45,32 Z" transform="rotate(180 32 32)"/>
+            <path d="M60,32 A28,28 0 0 1 53.45,50 L41.96,40.36 A13,13 0 0 0 45,32 Z" transform="rotate(240 32 32)"/>
+            <path d="M60,32 A28,28 0 0 1 53.45,50 L41.96,40.36 A13,13 0 0 0 45,32 Z" transform="rotate(300 32 32)"/>
+          </g>
+        </svg>
+      </div>
+
+      <div id="banner" class="banner">
+        <div id="banner-num" class="banner-num">01</div>
+        <div class="banner-txt">
+          <div id="banner-name" class="banner-name">НТВ</div>
+          <div class="banner-sub">сейчас в эфире</div>
+        </div>
+      </div>
+
+      <div id="error-card" class="errcard">
+        <div class="errcard-title">СИГНАЛ ПОТЕРЯН</div>
+        <div id="err-reason" class="errcard-sub">поток недоступен</div>
+        <div id="err-tech" class="errcard-tech"></div>
+        <button id="btn-retry" class="rbtn fz-error" type="button">ПОВТОРИТЬ</button>
+      </div>
+
+    </div>
+
+    <div class="hdiv hdiv-ctl"></div>
+
+    <div id="ctlbar" class="ctlbar">
+      <button id="ctl-home" class="ctl fz-player" type="button" aria-label="Каналы"><span class="ico"></span></button>
+      <button id="ctl-play" class="ctl fz-player" type="button" aria-label="Пауза"><span class="ico"></span></button>
+      <button id="ctl-list" class="ctl fz-player" type="button" aria-label="Плейлист"><span class="ico"></span></button>
+    </div>
+
+    <!-- TV-3 : quality tray (right) -->
+    <div id="quality-tray" class="tray tray-right">
+      <div class="tray-inner">
+        <button class="q-pill fz-quality" data-quality="480" type="button">
+          <span class="q-check ico"></span><span class="q-label">480p</span>
+        </button>
+        <button class="q-pill fz-quality" data-quality="720" type="button">
+          <span class="q-check ico"></span><span class="q-label">720p</span>
+        </button>
+        <button class="q-pill fz-quality" data-quality="1080" type="button">
+          <span class="q-check ico"></span><span class="q-label">1080p</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- settings tray is a stage-level overlay: открывается и из плеера, и из панели каналов -->
+
+  </section>
+
+  <!-- ============================================================
+       TV-1  CHANNEL PANEL
+       ============================================================ -->
+  <section id="screen-panel" class="screen">
+
+    <header class="hdr">
+      <div class="hdr-left">
+        <img id="panel-mascot" class="mascot-sm" src="assets/mascot.svg" alt="">
+      </div>
+      <div class="hdr-right">
+        <button id="panel-wifi" class="hbtn" type="button" aria-label="Сеть"></button>
+        <button id="panel-close" class="hbtn fz-header" type="button" aria-label="Закрыть"></button>
+      </div>
+    </header>
+    <div class="hdiv hdiv-hdr"></div>
+
+    <div id="rail-viewport">
+      <div id="rail"></div>
+    </div>
+
+    <div id="panel-empty" class="panel-empty">
+      <div class="panel-empty-title">НЕТ КАНАЛОВ</div>
+      <div class="panel-empty-sub">добавь запись в js/channels.js</div>
+    </div>
+
+    <div class="hdiv hdiv-foot"></div>
+
+    <div id="panel-foot">
+      <button id="btn-settings" class="hbtn hbtn-foot fz-panelbar" type="button" aria-label="Настройки"></button>
+    </div>
+
+  </section>
+
+  <!-- ============================================================
+       STAGE-LEVEL OVERLAYS (поверх любого экрана)
+       ============================================================ -->
+  <div id="settings-tray" class="tray tray-left">
+    <div class="tray-inner">
+      <button class="q-pill fz-settings" data-setting="anim" type="button">
+        <span class="q-label">Анимации</span><span class="q-value">Вкл</span>
+      </button>
+      <button class="q-pill fz-settings" data-setting="quality" type="button">
+        <span class="q-label">Качество</span><span class="q-value">1080p</span>
+      </button>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+</div>
+
+<script src="js/icons.js"></script>
+<script src="js/playlist.js"></script>
+<script src="js/channels.js"></script>
+<script src="js/luna.js"></script>
+<script src="js/remote.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

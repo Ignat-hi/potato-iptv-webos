@@ -1,0 +1,11 @@
+# Сборка: воспроизводится из исходников (python tools/build_ipk.py)
+dist/
+
+# Кэши инструментов
+__pycache__/
+.ruff_cache/
+*.pyc
+
+# Внешние заготовки, не относящиеся к приложению
+Icon Pack/
+Rough design template/
