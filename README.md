@@ -2,7 +2,8 @@
 
 Рабочая, запускаемая заготовка IPTV-приложения: плеер, переключение каналов, меню качества,
 Wi-Fi-индикатор, мульт, настройка анимаций и полное управление с пульта LG — **уже работают**.
-FX, EPG, поиск и прочее оставлены точками расширения с понятными контрактами.
+FX, поиск и прочее оставлены точками расширения с понятными контрактами;
+EPG-парсер (XMLTV) уже есть — см. `js/epg.js` и `docs/PORTING.md`.
 
 ```
 appinfo.json           манифест webOS (type web, minVersion 3.0.0, com.orbit.iptv)
@@ -13,6 +14,7 @@ js/app.js              ядро: плеер, фокус-машина, экран
 js/luna.js             мост PalmServiceBridge (request/subscribe/launch)
 js/remote.js           карта кодов пульта LG -> имена действий
 js/playlist.js         парсер M3U + resolveStream/fallbackMp4 (с тестами)
+js/epg.js              XMLTV-парсер, url-tvg и «сейчас/далее» (с тестами)
 js/icons.js            иконочный набор (Lucide, ISC) как инлайн-SVG строки
 assets/logos/          реальные логотипы каналов; ntv.png уже есть
 assets/mascot.svg      маскот (векторная реконструкция из макета)
@@ -21,11 +23,14 @@ assets/appicon/        icon-80 / icon-130 / icon-256 для webOS
 assets/playlists/      пример M3U со всеми реальными потоками
 assets/icons/          исходные SVG Lucide + SOURCE.txt (лицензия/источник)
 tests/playlist.test.js 73 проверки парсера M3U и резолвера
-tests/dom.smoke.js   107 проверок живого DOM (jsdom): экраны, фокус, пульт
+tests/epg.test.js     96 проверок XMLTV + саботаж (12 мутаций)
+tests/dom.smoke.js   123 проверки живого DOM (jsdom): экраны, фокус, пульт
 tools/build_ipk.py     сборка .ipk без ares-cli (ar + два tar.gz)
 tools/make_appicons.py перегенерация иконок из mascot.svg
 dist/                  готовые .ipk
 _shots/                PNG-рендеры экранов (проверка дизайна, в пакет не входят)
+docs/PORTING.md        план портирования open-source IPTV и лицензионная модель
+LICENSE                MIT (проект), THIRD_PARTY_NOTICES.md — чужие лицензии
 ```
 
 ---
@@ -102,11 +107,11 @@ python tests/test_ipk.py другой.ipk    # проверить произво
 * Homebrew Channel **не** ставит произвольный `.ipk` «с флешки»: в его интерфейсе
   устанавливаются приложения из репозиториев. Свой пакет ставится через его luna-сервис
   (3.2) либо через `ares-install` (3.4).
-* Контрольные суммы нашего пакета (`dist/com.orbit.iptv_0.1.0_all.ipk`, 103 030 байт):
+* Контрольные суммы нашего пакета (`dist/com.orbit.iptv_0.1.0_all.ipk`, 108 916 байт):
 
   ```text
-  md5    524771e39acbfd02ba1294ddf17be2c4
-  sha256 dfba0fba5a2c1ec86f9c4443dcabd944e7cfc9f407be93a0cbb0a03ae0f172a7
+  md5    6e718d90410bba078f6c8be33ddfb73c
+  sha256 c5bb358b70cf46965d5c39295e0cb4c86bcf0b3f15c9a23c18879854b6c21de0
   ```
 
   Сборка воспроизводима: одинаковые исходники дают байт-в-байт тот же `.ipk`
@@ -132,7 +137,7 @@ ipconfig            # или: ip -4 addr  ->  нужен IPv4 компьютер
 
 ```sh
 curl -k -o /tmp/orbit.ipk http://192.168.1.50:8000/com.orbit.iptv_0.1.0_all.ipk
-md5sum /tmp/orbit.ipk          # должно совпасть с 92709b...
+md5sum /tmp/orbit.ipk          # должно совпасть с 6e718d...
 ```
 
 **C. USB-флешка (FAT32).** Точка монтирования на разных прошивках разная, не угадывайте:
@@ -157,7 +162,7 @@ scp -P 22 dist/com.orbit.iptv_0.1.0_all.ipk root@192.168.1.60:/tmp/
 ```sh
 luna-send -n 1 -f luna://org.webosbrew.hbchannel.service/install '{
   "ipkUrl":"http://192.168.1.50:8000/com.orbit.iptv_0.1.0_all.ipk",
-  "ipkHash":"94130bc82eeafb1c31573a774fc32ba9ff0dd6b0bac5e76a560723c782c6402b",
+  "ipkHash":"c5bb358b70cf46965d5c39295e0cb4c86bcf0b3f15c9a23c18879854b6c21de0",
   "subscribe":true
 }'
 ```
@@ -332,7 +337,26 @@ OrbitApp.loadPlaylistFromUrl('http://host/list.m3u', function (err, added) { ...
 `js/channels.js`: каналы добавятся к списку при старте, дубликаты по `id` отсеиваются.
 Формат, который точно разбирается, — в `assets/playlists/sample.m3u`.
 
-### 5.3 Точки расширения, оставленные намеренно
+### 5.3 EPG: XMLTV и «сейчас/далее»
+
+`js/epg.js` — ES5-модуль без зависимостей (`window.OrbitEpg`):
+
+```js
+var source = OrbitEpg.parseUrlTvg(m3uText);   // url-tvg / x-tvg-url из шапки M3U
+var epg = OrbitEpg.parseXmltv(xmlText, {
+  from: Date.now() - 6 * 3600e3, to: Date.now() + 24 * 3600e3,
+  channelIds: ['ntv'], limit: 5000, lang: 'ru'
+});
+var id = OrbitEpg.matchChannelId(channel, epg.channels);  // tvg-id -> id
+var list = OrbitEpg.programmesFor(epg.programmes, id);
+var nowNext = OrbitEpg.nowNext(list, Date.now());         // { now, next }
+```
+
+Проверки: `node tests/epg.test.js ./js/epg.js` — 96 проверок; саботаж:
+`node tests/epg.test.js ./js/epg.js --self-test` — 12 мутаций, каждая обязана
+уронить набор. Подключение к баннеру, кеш и сетка — в `docs/PORTING.md`, этапы 3–4.
+
+### 5.4 Точки расширения, оставленные намеренно
 
 * **EPG** — `channel.epg.title` уже выводится в баннере; заменяйте на реальную программу.
 * **Поиск / избранное** — `js/icons.js` содержит `search` и `plus`; добавьте зону фокуса
@@ -398,13 +422,18 @@ OrbitApp.loadPlaylistFromUrl('http://host/list.m3u', function (err, added) { ...
 # 1) парсер плейлистов и резолвер качества — 73 проверки, без зависимостей
 node tests/playlist.test.js ./js/playlist.js
 
-# 2) живой DOM: экраны, зоны фокуса, пульт, меню качества, mute,
+# 2) XMLTV, url-tvg и «сейчас/далее» — 96 проверок; --self-test прогоняет
+#    12 саботаж-мутаций и требует, чтобы каждая уронила хотя бы одну проверку
+node tests/epg.test.js ./js/epg.js
+node tests/epg.test.js ./js/epg.js --self-test
+
+# 3) живой DOM: экраны, зоны фокуса, пульт, меню качества, mute,
 #    анимации, «Сигнал потерян», автоскрытие интерфейса и достижимость
-#    каждой кнопки стрелками — 107 проверок
+#    каждой кнопки стрелками — 123 проверки
 npm install --prefix %TEMP%\orbit-domtest jsdom
 node tests/dom.smoke.js %TEMP%\orbit-domtest\node_modules\jsdom
 
-# 3) пакет собирается и содержит всё нужное (ar, control, раскладка, состав)
+# 4) пакет собирается и содержит всё нужное (ar, control, раскладка, состав)
 python tools/build_ipk.py
 python tests/test_ipk.py --self-test
 python tools/build_ipk.py --list
@@ -439,7 +468,9 @@ python tools/build_ipk.py --list
 
 ## 10. Известные ограничения заготовки
 
-1. Нет EPG-сетки и архива — только `epg.title` в баннере.
+1. Нет EPG-сетки и архива: XMLTV-парсер и «сейчас/далее» уже есть
+   (`js/epg.js`), но к приложению они ещё не подключены — баннер показывает
+   только статичный `epg.title`.
 2. Нет ввода URL плейлиста с пульта (экранной клавиатуры): список подключается кодом или
    конфигом, как описано в 5.2.
 3. Карусель не имеет «страничного» прыжка — только по одной карточке (для 4–20 каналов
