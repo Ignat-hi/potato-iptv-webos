@@ -34,6 +34,8 @@ XMLTV и по наблюдаемому поведению парсеров. Пр
 - xtivio/xtivio-iptv — https://github.com/xtivio/xtivio-iptv (GPL-3.0)
 - open-ott-play/ottplay-lg — https://github.com/open-ott-play/ottplay-lg
   (GPL-3.0-or-later)
+- iqui27/nuvio-native-legacy — https://github.com/iqui27/nuvio-native-legacy
+  (GPL-3.0, без «or later»)
 
 ## Без лицензии — не используется
 
