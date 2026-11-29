@@ -54,10 +54,10 @@ BUILD_EPOCH = _build_epoch()
 # служебные каталоги среды и сам .ipk.
 EXCLUDE_DIRS = {
     ".git", ".work", ".ruff_cache", "tools", "tests", "dist", "node_modules",
-    "_shots", "Icon Pack", "Rough design template", "m3u",
+    "_shots", "Icon Pack", "Rough design template", "m3u", "docs",
 }
 EXCLUDE_EXT = {".py", ".ipk", ".log", ".psd", ".pdf", ".ai", ".bak"}
-EXCLUDE_FILES = {"README.md", ".DS_Store", "Thumbs.db"}
+EXCLUDE_FILES = {"README.md", "LICENSE", "THIRD_PARTY_NOTICES.md", ".DS_Store", "Thumbs.db"}
 
 
 def out(msg):
