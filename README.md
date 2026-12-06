@@ -8,7 +8,7 @@ Wi-Fi-индикатор, mute, настройка анимаций и полн�
 `XMLHttpRequest`; см. `docs/PORTING.md`.
 
 ```
-appinfo.json           манифест webOS (type web, minVersion 3.0.0, com.orbit.iptv)
+appinfo.json           манифест webOS (type web, id com.orbit.iptv)
 index.html             экраны TV-0 / TV-1 / TV-2 / TV-3 + оверлеи гида и поиска
 css/style.css          вёрстка и дизайн-язык (без CSS-переменных)
 css/guide.css          полноэкранная EPG-сетка
@@ -28,13 +28,13 @@ js/reminders.js        напоминания о передачах (due/fired, 
 js/icons.js            иконочный набор (Lucide: ISC + MIT для Feather-иконок)
 assets/logos/          логотипы каналов (ntv.png; запись НТВ выключена)
 assets/mascot.svg      маскот (векторная реконструкция из макета)
-assets/appicon/        icon-80 / icon-130 / icon-256 для webOS
+assets/appicon/        icon-80 / icon-130 для webOS
 assets/playlists/      образец M3U: демо/тестовые потоки и пример формата
 assets/icons/          исходные SVG Lucide + SOURCE.txt + LICENSE
 tests/playlist.test.js 149 проверок парсера M3U и резолвера
 tests/epg.test.js      153 проверки XMLTV
 tests/catchup.test.js 176 проверок построения архивных URL
-tests/epglive.test.js 187 проверок загрузки/кеша/применения EPG
+tests/epglive.test.js 189 проверок загрузки/кеша/применения EPG
 tests/guide.test.js   252 проверки модели и DOM-сетки
 tests/xtream.test.js  180 проверок Xtream Codes
 tests/search.test.js  170 проверок поиска
@@ -43,6 +43,7 @@ tests/reminders.test.js 120 проверок напоминаний
 tests/companion.test.js 307 проверок LAN-прокси
 tests/luna.test.js    72 проверки моста PalmServiceBridge
 tests/remote.test.js  43 проверки карты кодов пульта
+tests/app-integration.test.js 52 проверки сквозной интеграции (плейлист↔каналы, EPG anchor)
 tests/dom.smoke.js    274 проверки живого DOM (jsdom): пульт + интеграция
 tools/build_ipk.py     сборка .ipk без ares-cli (ar + два tar.gz)
 tools/companion/       опциональный LAN-прокси (dev, в .ipk не входит)
@@ -111,7 +112,8 @@ python tests/test_ipk.py другой.ipk    # проверить произво
 ```
 
 Валидатор сверяет пакет с тем, что строит сам упаковщик LG (`webos-tools/cli`,
-`lib/package.js`): `data.tar.gz` только под `./usr/palm/applications/<id>/`,
+`lib/package.js`): `data.tar.gz` под `./usr/palm/applications/<id>/` плюс
+`./usr/palm/packages/<id>/packageinfo.json`,
 `control` с полями `Installed-Size` и `webOS-Package-Format-Version: 2`.
 Плоская раскладка (`./appinfo.json` в корне архива) — именно то, из-за чего телевизор
 отказывался ставить пакет: `appinstalld` ищет приложение по пути
@@ -136,11 +138,11 @@ python tests/test_ipk.py другой.ipk    # проверить произво
   устанавливаются приложения из репозиториев. Свой пакет ставится через его luna-сервис
   (3.2) либо через `ares-install` (3.4).
 * Контрольные суммы пакета, собранного из этого дерева
-  (`com.orbit.iptv_0.2.0_all.ipk`, 178 974 байт):
+  (`com.orbit.iptv_0.2.0_all.ipk`, 181 096 байт):
 
   ```text
-  md5    d6a39ce5ed56ab0c307b939b9e07a970
-  sha256 f32d377c70f5607f1688b4e74b5c03cdf9d49749465c059c78b4368ac45b0c6e
+  md5    e4ea42c5b39788ad4ae4226fb6c1f03f
+  sha256 443e96c891d663a7f0768959cf3f2cce0432295a9e9b53b9f405057823d3aa45
   ```
 
   Сборка воспроизводима: одинаковые исходники дают байт-в-байт тот же `.ipk`
@@ -167,7 +169,7 @@ ipconfig            # нужен IPv4 компьютера, например 192
 
 ```sh
 curl -k -o /tmp/orbit.ipk http://192.168.1.50:8000/com.orbit.iptv_0.2.0_all.ipk
-md5sum /tmp/orbit.ipk          # должно совпасть с d6a39ce5... (см. 3.0)
+md5sum /tmp/orbit.ipk          # должно совпасть с e4ea42c5... (см. 3.0)
 ```
 
 **C. USB-флешка (FAT32).** Точка монтирования на разных прошивках разная, не угадывайте:
@@ -192,7 +194,7 @@ scp -P 22 dist/com.orbit.iptv_0.2.0_all.ipk root@192.168.1.60:/tmp/
 ```sh
 luna-send -i -f luna://org.webosbrew.hbchannel.service/install '{
   "ipkUrl":"http://192.168.1.50:8000/com.orbit.iptv_0.2.0_all.ipk",
-  "ipkHash":"f32d377c70f5607f1688b4e74b5c03cdf9d49749465c059c78b4368ac45b0c6e",
+  "ipkHash":"443e96c891d663a7f0768959cf3f2cce0432295a9e9b53b9f405057823d3aa45",
   "subscribe":true
 }'
 ```
@@ -660,7 +662,7 @@ python tools/build_ipk.py --list
 | playlist | 149 | 36 |
 | epg | 153 | 28 |
 | catchup | 176 | 59 |
-| epglive | 187 | 37 |
+| epglive | 189 | 38 |
 | guide | 252 | 41 |
 | xtream | 180 | 57 |
 | search | 170 | 37 |
@@ -669,9 +671,10 @@ python tools/build_ipk.py --list
 | companion | 307 | 29 |
 | luna | 72 | 9 |
 | remote | 43 | 7 |
-| **модульные, всего** | **1917** | **396** |
+| app-integration | 52 | 6 |
+| **модульные, всего** | **1971** | **403** |
 | DOM (jsdom) | 274 | 11 |
-| **JS, всего** | **2191** | **407** |
+| **JS, всего** | **2245** | **414** |
 | пакет (`test_ipk.py`) | 23 | 23 |
 
 `_shots/` — рендеры четырёх экранов (Chrome headless, 1920×1080) от 2026-11-26;

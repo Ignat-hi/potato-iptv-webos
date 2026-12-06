@@ -44,14 +44,16 @@
  *   create(options) -> { refresh, apply, status, clearCache }
  *       options: m3uText, url, request(url, cb(err, text)), storage,
  *                now (функция или число), ttlMs, windowBeforeMs,
- *                windowAfterMs, limit, perChannel, lang, timeoutMs,
+ *                windowAfterMs, limit, perChannel, anchor, lang, timeoutMs,
  *                onUpdate(epg, meta).
  *       По умолчанию: request — XHR (завершение по onload/onerror/ontimeout),
  *       storage — window.localStorage (в try/catch), now — Date.now,
  *       ttl — 1 час, окно — [-6ч, +24ч], timeoutMs — 2 минуты.
  *       perChannel ограничивает число программ на канал (0 — без ограничения):
  *       глобальный limit режет документ по порядку, и дальние каналы остаются
- *       без «сейчас/далее».
+ *       без «сейчас/далее». anchor (число, Date или функция, возвращающая
+ *       число/Date) — опорное время perChannel: программы look-back'а его не
+ *       расходуют; без anchor лимит считается по порядку документа.
  *
  *       refresh(done) -> { ok, count, error, fromCache }
  *           1) свежий кеш из storage -> сразу fromCache: true, без сети;
@@ -797,6 +799,11 @@
       perChannel = Math.floor(perChannel);
     }
     var lang = trimText(config.lang).toLowerCase();
+    /* Опорное время для perChannel (epoch ms, Date или функция): без него
+       6-часовой look-back съедает бюджет, и now/next остаются пустыми.
+       Функция пересчитывается на каждый разбор: число, снятое один раз при
+       create, через 6 часов снова отдало бы бюджет look-back'у. */
+    var anchorSource = config.anchor;
     var onUpdate = (typeof config.onUpdate === 'function') ? config.onUpdate : null;
 
     var state = {
@@ -1062,6 +1069,14 @@
             return;
           }
           var responseStamp = nowMs();
+          var anchorValue = anchorSource;
+          if (typeof anchorSource === 'function') {
+            try {
+              anchorValue = anchorSource();
+            } catch (anchorError) {
+              anchorValue = undefined;
+            }
+          }
           var parsed = null;
           try {
             parsed = api.parseXmltv(text, {
@@ -1069,6 +1084,7 @@
               to: responseStamp + windowAfterMs,
               limit: limit,
               perChannel: perChannel,
+              anchor: anchorValue,
               lang: lang
             });
           } catch (parseError) {

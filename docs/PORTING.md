@@ -168,7 +168,7 @@ Apache-2.0 с пометкой об изменениях, полный текс�
   `OrbitApp.applyEpg(epg)` работает и без загрузчика.
 - Ограничение: `.gz`-файл XHR не распаковывает (это тело файла, а не
   `Content-Encoding`); нужен `.xml`-адрес или этап 6.
-- Тесты: `tests/epglive.test.js` — 187 проверок, 37 саботаж-мутаций.
+- Тесты: `tests/epglive.test.js` — 189 проверок, 38 саботаж-мутаций.
 
 ### Этап 4 — Сетка EPG (сделано)
 
@@ -243,7 +243,7 @@ Apache-2.0 с пометкой об изменениях, полный текс�
 3. `node tests/catchup.test.js ./js/catchup.js --self-test` — 176 проверок,
    59 мутаций.
 4. `node tests/epglive.test.js ./js/epglive.js ./js/epg.js --self-test` —
-   187 проверок, 37 мутаций.
+   189 проверок, 38 мутаций.
 5. `node tests/guide.test.js ./js/guide.js --self-test` — 252 проверки,
    41 мутация.
 6. `node tests/xtream.test.js ./js/xtream.js --self-test` — 180 проверок,

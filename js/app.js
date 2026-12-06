@@ -303,6 +303,11 @@
       catchup: typeof src.catchup === 'string' ? src.catchup : '',
       catchupSource: typeof src.catchupSource === 'string' ? src.catchupSource : '',
       catchupDays: (typeof src.catchupDays === 'number' && src.catchupDays > 0) ? src.catchupDays : 0,
+      /* catchup-enable может выключить архив у канала, у которого атрибуты
+         архив всё-таки объявляют; catchup-time задаёт окно в секундах.
+         js/catchup.js читает оба поля — без них «0» и срок теряются. */
+      catchupEnable: typeof src.catchupEnable === 'string' ? src.catchupEnable : '',
+      catchupTime: (typeof src.catchupTime === 'number' && src.catchupTime > 0) ? src.catchupTime : 0,
       catchupCorrection: (typeof src.catchupCorrection === 'number' && isFinite(src.catchupCorrection))
         ? src.catchupCorrection : 0,
       timeshift: typeof src.timeshift === 'string' ? src.timeshift : '',
@@ -488,7 +493,13 @@
   /* логотип включаем только когда он реально загрузился:
      иначе карточка показывает название текстом (штатный фолбэк) */
   function bindLogo(img, card) {
-    on(img, 'load', function () { addClass(card, 'has-logo'); });
+    on(img, 'load', function () {
+      /* повторная загрузка после временной ошибки обязана вернуть логотип:
+         без сброса inline display карточка останется без имени (has-logo
+         скрывает текст, а img по-прежнему display:none) */
+      img.style.display = '';
+      addClass(card, 'has-logo');
+    });
     on(img, 'error', function () {
       removeClass(card, 'has-logo');
       img.style.display = 'none';
@@ -730,6 +741,13 @@
 
   function openQuality() {
     if (S.errorMode) { return; }
+    var ch = currentChannel();
+    if (ch && !hasReadableQuality(ch)) {
+      /* Один поток без читаемого качества: 480/720/1080 в меню — выдумка,
+         выбор ничего не переключит. Честно говорим, кто задаёт качество. */
+      toast('Качество задаёт провайдер');
+      return;
+    }
     S.trayHover = '';
     markQuality();
     showTray('quality', true);
@@ -769,17 +787,44 @@
     return 2;
   }
 
+  /* '0' (playlist.UNKNOWN_QUALITY) — поток без читаемого качества: в шапке
+     это AUTO, а не 1080p из предпочтения зрителя. */
+  function qualityText(value) {
+    var q = parseInt(value, 10);
+    return (isFinite(q) && q > 0) ? (q + 'p') : 'AUTO';
+  }
+
+  /* Есть ли у канала хоть один поток с числовым качеством: у канала с
+     единственным потоком '0' меню 480/720/1080 только выдумывает выбор. */
+  function hasReadableQuality(ch) {
+    if (!ch || !ch.streams || typeof ch.streams !== 'object') { return false; }
+    var key;
+    var q;
+    for (key in ch.streams) {
+      if (!Object.prototype.hasOwnProperty.call(ch.streams, key)) { continue; }
+      q = parseInt(key, 10);
+      if (isFinite(q) && q > 0 &&
+          typeof ch.streams[key] === 'string' && ch.streams[key].length) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   function markQuality() {
     var ch = currentChannel();
+    var autoOnly = !!ch && !hasReadableQuality(ch);
     var pills = qsa('#quality-tray .q-pill');
     for (var i = 0; i < pills.length; i++) {
       var q = parseInt(pills[i].getAttribute('data-quality'), 10);
-      toggleClass(pills[i], 'is-current', q === S.quality);
+      /* У AUTO-канала ни одна пилюля не «текущая»: предпочтение 1080p —
+         не качество его единственного потока. */
+      toggleClass(pills[i], 'is-current', !autoOnly && q === S.quality);
       /* Качество, которого у канала нет: резолвер увёл бы на другой поток.
          У текущего предпочтения «недоступно» не показываем — иначе на одной
          пилюле висят и is-current, и is-off. */
       var off = !!ch && !qualityOffered(ch, q);
-      if (q === S.quality) { off = false; }
+      if (!autoOnly && q === S.quality) { off = false; }
       toggleClass(pills[i], 'is-off', off);
     }
   }
@@ -795,7 +840,9 @@
     var ch = currentChannel();
     var before = ch ? resolveUrl(ch, S.quality) : null;
     var after = ch ? resolveUrl(ch, q) : null;
-    var actual = (after && typeof after.quality === 'number' && after.quality > 0)
+    /* 0 — поток без читаемого качества: не подменяем его запрошенным q,
+       иначе бейдж и тост печатают «1080p» для AUTO-потока. */
+    var actual = (after && typeof after.quality === 'number' && isFinite(after.quality))
       ? after.quality : q;
 
     S.quality = q;
@@ -816,7 +863,7 @@
          показываем фактическое качество резолвера, а не запрошенное. */
       if (before && after && before.url === after.url) {
         updateHeader(ch, actual);
-        toast('У канала один поток — ' + actual + 'p');
+        toast('У канала один поток — ' + qualityText(actual));
         return;
       }
       playCurrent(true);
@@ -882,8 +929,9 @@
 
     S.attempt = 0;
     loadUrl(res.url, keepTime ? currentTime() : 0);
+    /* res.quality может быть 0 (AUTO) — не подменяем его предпочтением. */
     updateBanner(ch, res.quality || S.quality);
-    updateHeader(ch, res.quality || S.quality);
+    updateHeader(ch, res.quality);
   }
 
   function loadUrl(url, seekTo) {
@@ -1070,11 +1118,17 @@
   function updateHeader(ch, usedQuality) {
     var el = $('hdr-channel');
     if (el) { el.textContent = ch ? ch.name : ''; }
-    /* бейдж показывает фактическое качество резолвера, если оно известно:
-       при fellTo запрошенные 1080p на экране были бы ложью */
-    var q = (typeof usedQuality === 'number' && usedQuality > 0) ? usedQuality : S.quality;
+    /* Бейдж показывает фактическое качество резолвера, если оно известно:
+       при fellTo запрошенные 1080p на экране были бы ложью. 0 — поток без
+       читаемого качества, его печатаем как AUTO. Без usedQuality (старт,
+       архив) резолвим текущий канал сами. */
+    var q = usedQuality;
+    if (typeof q !== 'number' || !isFinite(q)) {
+      var res = ch ? resolveUrl(ch, S.quality) : null;
+      q = res ? res.quality : S.quality;
+    }
     var badge = $('badge-quality');
-    if (badge) { badge.textContent = q + 'p'; }
+    if (badge) { badge.textContent = qualityText(q); }
   }
 
   function clockText(ms) {
@@ -1430,6 +1484,14 @@
       var what = el.getAttribute('data-setting');
       if (what === 'anim') { setAnimations(!S.animations); return; }
       if (what === 'quality') {
+        /* провайдер задаёт качество (один поток без читаемого ключа):
+           меню строить не из чего — честно говорим и оставляем настройки
+           открытыми, иначе строка «Качество» выглядит как пустышка */
+        var qch = currentChannel();
+        if (qch && !hasReadableQuality(qch)) {
+          toast('Качество задаёт провайдер');
+          return;
+        }
         /* лоток качества живёт в экране плеера: из панели каналов сначала
            переходим туда, иначе setFocus('quality') упадёт на пустой зоне */
         var fromPanel = S.screen !== 'player';
@@ -1721,10 +1783,6 @@
      16. плейлист по URL (расширение, работает уже сейчас)
      ------------------------------------------------------------ */
 
-  /* Стабильный id для канала из плейлиста: счётчик `added` зависел от
-     порядка и повторной загрузки, из-за чего один и тот же канал получал
-     новый id (дубликаты, чужие избранное/гид). tvg-id стабилен сам по себе,
-     иначе — хэш URL. */
   function slugId(text, fallback) {
     var s = String(text || '').replace(/[^A-Za-z0-9Ѐ-ӿ]+/g, '-').toLowerCase();
     if (s.charAt(0) === '-') { s = s.slice(1); }
@@ -1741,7 +1799,22 @@
     return (h >>> 0).toString(36);
   }
 
+  /* Стабильный id для канала из плейлиста: счётчик `added` зависел от
+     порядка и повторной загрузки, из-за чего один и тот же канал получал
+     новый id (дубликаты, чужие избранное/гид). */
   function playlistChannelId(entry) {
+    /* Парсер уже присвоил каждой строке стабильный id, уникальный внутри
+       списка (ntv, ntv-2, ntv-3). Именно он различает строки с общим
+       tvg-id: вывод только из tvg-id давал им один id приложения, и
+       дедупликация молча оставляла один канал из трёх. Префикс pl-
+       отделяет плейлист от demo- и xt- id Xtream. id строки не режем по
+       длине: укороченные длинные слаги могли снова совпасть. */
+    if (entry && typeof entry.id === 'string' && entry.id) {
+      var rowId = entry.id.replace(/[^A-Za-z0-9Ѐ-ӿ-]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .toLowerCase();
+      if (rowId) { return 'pl-' + rowId; }
+    }
     var tag = entry.tvgId ? String(entry.tvgId) : '';
     if (tag) {
       return 'pl-' + slugId(tag, 'ch') + '-' + urlHash(tag).slice(0, 6);
@@ -1761,13 +1834,31 @@
       if (!e || !e.url) { continue; }
       var id = playlistChannelId(e);
       if (known[id]) { continue; }
+      /* Слитые строки одного tvg-id (1080/720) приходят с картой streams:
+         каждый ключ — свой адрес. Разворачивать их обратно в один url нельзя,
+         иначе переключение качества перезапускает тот же поток. */
+      var streams = {};
+      var streamsFromRow = false;
+      var sk;
+      if (e.streams && typeof e.streams === 'object') {
+        for (sk in e.streams) {
+          if (Object.prototype.hasOwnProperty.call(e.streams, sk) &&
+              typeof e.streams[sk] === 'string' && e.streams[sk].length) {
+            streams[sk] = e.streams[sk];
+            streamsFromRow = true;
+          }
+        }
+      }
+      if (!streamsFromRow) {
+        streams = { '1080': e.url, '720': e.url, '480': e.url };
+      }
       S.channels.push(normalizeChannel({
         id: id,
         name: e.name || ('Канал ' + (S.channels.length + 1)),
         group: e.group || '',
         logo: e.logo || '',
         background: '#141414',
-        streams: { '1080': e.url, '720': e.url, '480': e.url },
+        streams: streams,
         mp4: '',
         tvgId: e.tvgId || '',
         tvgName: e.tvgName || '',
@@ -1776,6 +1867,8 @@
         catchup: e.catchup || '',
         catchupSource: e.catchupSource || '',
         catchupDays: e.catchupDays || 0,
+        catchupEnable: e.catchupEnable || '',
+        catchupTime: e.catchupTime || 0,
         catchupCorrection: e.catchupCorrection || 0,
         timeshift: e.timeshift || '',
         userAgent: e.userAgent || '',
@@ -2374,6 +2467,11 @@
          канал — этого хватает сетке на 6 часов и баннеру. */
       limit: 0,
       perChannel: 24,
+      /* Опорное время для perChannel: без него 24 программы 6-часового
+         look-back'а съедают лимит, и now/next остаются пустыми. Функция,
+         а не число: часовые refresh'и живут на этом же экземпляре, и
+         опорное время должно быть свежим при каждом разборе. */
+      anchor: function () { return Date.now(); },
       lang: 'ru',
       onUpdate: function (epg) { applyEpg(epg); }
     });

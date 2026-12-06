@@ -23,6 +23,8 @@
  *     catchup:    'append',                       // catch-up type, lowercase, '' = none
  *     catchupSource: '?utc={utc}&lutc={lutc}',    // catchup-source template/suffix
  *     catchupDays: 7,                             // catchup-days window, 0 = none
+ *     catchupEnable: '0',                         // catchup-enable, '' = not set
+ *     catchupTime: 86400,                         // catchup-time SECONDS, 0 = none
  *     catchupCorrection: -150,                    // MINUTES added to archive times
  *     timeshift:  '3',                            // timeshift attribute as written
  *     userAgent:  'VLC/3.0.20',                   // #EXTVLCOPT:http-user-agent
@@ -32,7 +34,8 @@
  * catchup-correction is written by providers in HOURS (lennylxx, ottplay-core:
  * "hours added to every time in the URL", e.g. -2.5); the channel model keeps
  * it in minutes so half-hours stay integral. A junk value becomes 0. tvgChno,
- * tvgRec and catchupDays are ints >= 0: junk or negative input becomes 0.
+ * tvgRec, catchupDays and catchupTime are ints >= 0: junk or negative input
+ * becomes 0.
  * timeshift is kept as text because providers use it both for archive days
  * and, rarely, for signed hour offsets.
  *
@@ -57,7 +60,8 @@
  * parseM3U(text) accepts CRLF or LF, strips a UTF-8 BOM, ignores blank lines and
  * '#' comments, and reads '#' + EXTINF attributes (tvg-id, tvg-logo, group-title,
  * tvg-name, tvg-chno, tvg-rec, catchup, catchup-type, catchup-source,
- * catchup-days, catchup-correction, timeshift) quoted with ' or " in any order.
+ * catchup-days, catchup-enable, catchup-time, catchup-correction, timeshift)
+ * quoted with ' or " in any order.
  * The display title is everything after the first comma that is outside quotes,
  * so titles may contain commas. #EXTGRP:<group> fills the group of the pending
  * channel when it has no group-title. #EXTVLCOPT:http-user-agent=... and
@@ -372,6 +376,10 @@
       catchup: normalizeCatchup(catchup),
       catchupSource: trimText(attributes['catchup-source']),
       catchupDays: toCount(attributes['catchup-days']),
+      /* catchup-enable="0" гасит архив даже при объявленных атрибутах,
+         catchup-time задаёт окно в секундах (js/catchup.js). */
+      catchupEnable: normalizeCatchup(attributes['catchup-enable']),
+      catchupTime: toCount(attributes['catchup-time']),
       catchupCorrection: toCorrectionMinutes(attributes['catchup-correction']),
       timeshift: trimText(attributes['timeshift'])
     };
@@ -416,6 +424,8 @@
       catchup: source.catchup || '',
       catchupSource: source.catchupSource || '',
       catchupDays: source.catchupDays || 0,
+      catchupEnable: source.catchupEnable || '',
+      catchupTime: source.catchupTime || 0,
       catchupCorrection: source.catchupCorrection || 0,
       timeshift: source.timeshift || '',
       userAgent: options.userAgent,
@@ -688,6 +698,8 @@
     var catchup = normalizeCatchup(source.catchup);
     var catchupSource = trimText(source.catchupSource);
     var catchupDays = toCount(source.catchupDays);
+    var catchupEnable = normalizeCatchup(source.catchupEnable);
+    var catchupTime = toCount(source.catchupTime);
     var catchupCorrection = toInt(source.catchupCorrection, 0);
     var timeshift = trimText(source.timeshift);
     var userAgent = trimText(source.userAgent);
@@ -717,6 +729,8 @@
       catchup: catchup,
       catchupSource: catchupSource,
       catchupDays: catchupDays,
+      catchupEnable: catchupEnable,
+      catchupTime: catchupTime,
       catchupCorrection: catchupCorrection,
       timeshift: timeshift,
       userAgent: userAgent,

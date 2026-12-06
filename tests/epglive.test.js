@@ -931,6 +931,61 @@ function runSuite(loaded, bare, source) {
   perController.refresh(function (r) { perResult = r; });
   same('perChannel: one programme per channel', perResult.count, 2);
 
+  /* app.js передаёт anchor: без него 6-часовой look-back съедает бюджет
+     perChannel, и now/next остаются пустыми. */
+  var anchorOptions = null;
+  var originalParseForAnchor = epg.parseXmltv;
+  try {
+    epg.parseXmltv = function (text, opts) {
+      anchorOptions = opts;
+      return parsed;
+    };
+    var anchorController = live.create({
+      url: CACHE_URL,
+      request: function (u, cb) { cb(null, XMLTV); },
+      storage: makeStorage(),
+      now: function () { return NOW; },
+      ttlMs: 0,
+      perChannel: 24,
+      anchor: NOW,
+      windowBeforeMs: 2 * H,
+      windowAfterMs: 2 * H
+    });
+    anchorController.refresh(function () {});
+  } finally {
+    epg.parseXmltv = originalParseForAnchor;
+  }
+  same('create: anchor forwarded to the parser',
+    [anchorOptions && anchorOptions.anchor, anchorOptions && anchorOptions.perChannel],
+    [NOW, 24]);
+
+  /* anchor-функция решается на каждый разбор: иначе часовые refresh'и одного
+     экземпляра замораживают опорное время на моменте create(). */
+  var fnAnchorOptions = null;
+  var originalParseForFnAnchor = epg.parseXmltv;
+  try {
+    epg.parseXmltv = function (text, opts) {
+      fnAnchorOptions = opts;
+      return parsed;
+    };
+    var fnAnchorController = live.create({
+      url: CACHE_URL,
+      request: function (u, cb) { cb(null, XMLTV); },
+      storage: makeStorage(),
+      now: function () { return NOW; },
+      ttlMs: 0,
+      perChannel: 24,
+      anchor: function () { return NOW - H; },
+      windowBeforeMs: 2 * H,
+      windowAfterMs: 2 * H
+    });
+    fnAnchorController.refresh(function () {});
+  } finally {
+    epg.parseXmltv = originalParseForFnAnchor;
+  }
+  same('create: function anchor is resolved per parse',
+    fnAnchorOptions && fnAnchorOptions.anchor, NOW - H);
+
   /* >MAX программ: кеш не пропускается, а детерминированно урезается по
      каналам, чтобы после перезапуска «сейчас/далее» было у всех. */
   var originalParseXmltv = epg.parseXmltv;
@@ -1622,6 +1677,11 @@ var MUTATIONS = [
     name: 'per-channel limit not passed to parser',
     search: 'perChannel: perChannel,',
     replace: 'perChannel: 0,'
+  },
+  {
+    name: 'anchor not forwarded to the parser',
+    search: 'anchor: anchorValue,',
+    replace: 'anchor: undefined,'
   }
 ];
 

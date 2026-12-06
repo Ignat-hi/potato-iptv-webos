@@ -1,0 +1,748 @@
+/*
+ * tests/app-integration.test.js — интеграционные швы js/app.js + js/playlist.js.
+ *
+ * Пять сценариев, найденных финальным ревью:
+ *   1. Строки одного tvg-id (ntv, ntv-2, ntv-3) не должны схлопываться в один
+ *      канал: приложение берёт стабильный id строки от парсера.
+ *   2. Слитая multi-quality строка доносит карту streams: setQuality реально
+ *      меняет URL, а не перезапускает тот же поток.
+ *   3. EPGLIVE.create получает anchor: look-back не съедает perChannel-бюджет,
+ *      now/next живы и гид заполняет 12 из 12 ячеек.
+ *   4. catchup-enable / catchup-time переживают app- и playlist-normalize:
+ *      catchup-enable="0" гасит архив, catchup-time задаёт срок.
+ *   5. Поток '0' — AUTO: шапка не печатает 1080p, меню не выдумывает выбор.
+ *
+ * Запуск:
+ *       node tests/app-integration.test.js [путь-к-jsdom]
+ * Саботаж (копия приложения в OS temp, репозиторий не трогается):
+ *       node tests/app-integration.test.js [путь-к-jsdom] --self-test
+ *
+ * ES5 (проверяется на node; сам модуль — strict ES5 для webOS 3.0).
+ */
+'use strict';
+
+var path = require('path');
+var fs = require('fs');
+var os = require('os');
+
+var ARGS = process.argv.slice(2);
+var SELF_TEST = ARGS.indexOf('--self-test') >= 0;
+var JSDOM_ARG = '';
+var argIndex;
+for (argIndex = 0; argIndex < ARGS.length; argIndex++) {
+  if (ARGS[argIndex].charAt(0) !== '-') { JSDOM_ARG = ARGS[argIndex]; break; }
+}
+
+var ROOT = path.resolve(__dirname, '..');
+
+function skip(err) {
+  if (process.env.ORBIT_DEBUG && err) { console.error('orbit-test:', err.message); }
+}
+
+function loadJsdom() {
+  var candidates = [
+    JSDOM_ARG,
+    'jsdom',
+    path.join(process.env.TEMP || '/tmp', 'orbit-domtest', 'node_modules', 'jsdom')
+  ];
+  var i;
+  for (i = 0; i < candidates.length; i++) {
+    if (!candidates[i]) { continue; }
+    try { return require(candidates[i]); } catch (err) { skip(err); }
+  }
+  console.error('jsdom не найден. Поставьте его вне проекта:');
+  console.error('  mkdir %TEMP%\\orbit-domtest && cd %TEMP%\\orbit-domtest && npm install jsdom');
+  console.error('  node tests/app-integration.test.js %TEMP%\\orbit-domtest\\node_modules\\jsdom');
+  process.exit(2);
+}
+
+var JSDOM = loadJsdom().JSDOM;
+
+/* ------------------------------------------------------------
+   ожидание условий
+   ------------------------------------------------------------ */
+
+function waitUntil(predicate, timeoutMs, intervalMs) {
+  return new Promise(function (resolve) {
+    var started = Date.now();
+    var step = intervalMs > 0 ? intervalMs : 25;
+    function tick() {
+      var value = false;
+      try { value = !!predicate(); } catch (err) { skip(err); value = false; }
+      if (value) { resolve(true); return; }
+      if (Date.now() - started >= timeoutMs) { resolve(false); return; }
+      setTimeout(tick, step);
+    }
+    tick();
+  });
+}
+
+function runSteps(steps) {
+  var index = 0;
+  function next() {
+    if (index >= steps.length) { return Promise.resolve(); }
+    var fn = steps[index];
+    index++;
+    var value;
+    try { value = fn(); } catch (err) { return Promise.reject(err); }
+    return Promise.resolve(value).then(next);
+  }
+  return next();
+}
+
+/* ------------------------------------------------------------
+   счёт и вывод
+   ------------------------------------------------------------ */
+
+function makeSuite(quiet) {
+  return { quiet: !!quiet, passed: 0, failed: 0, checks: 0, failures: [] };
+}
+
+function check(suite, name, condition, extra) {
+  suite.checks++;
+  if (condition) {
+    suite.passed++;
+    if (!suite.quiet) { console.log('PASS ' + name); }
+    return;
+  }
+  suite.failed++;
+  suite.failures.push(name);
+  if (!suite.quiet) {
+    console.log('FAIL ' + name + (extra ? '  -> ' + extra : ''));
+  }
+}
+
+function eq(suite, name, actual, expected) {
+  var want = JSON.stringify(expected);
+  var got = JSON.stringify(actual);
+  check(suite, name + ' == ' + want, got === want, 'got ' + got);
+}
+
+/* ------------------------------------------------------------
+   одна песочница jsdom на прогон
+   ------------------------------------------------------------ */
+
+function closeDom(dom) {
+  if (!dom) { return; }
+  try { dom.window.close(); } catch (err) { skip(err); }
+}
+
+function waitForWindow(win) {
+  return waitUntil(function () {
+    return win.document.readyState === 'complete' &&
+      win.OrbitApp &&
+      typeof win.OrbitApp.channels === 'function' &&
+      win.OrbitApp.channels().length > 0 &&
+      win.OrbitApp.state.screen === 'player';
+  }, 15000, 25).then(function (ready) {
+    if (!ready) { throw new Error('приложение не загрузилось за 15 с'); }
+  });
+}
+
+function runSuite(options) {
+  var opts = options || {};
+  var suite = makeSuite(opts.quiet);
+  var indexFile = path.join(opts.root || ROOT, 'index.html');
+  var dom = null;
+  var deadlineTimer = null;
+
+  var work = new Promise(function (resolve, reject) {
+    JSDOM.fromFile(indexFile, {
+      runScripts: 'dangerously',
+      resources: 'usable',
+      pretendToBeVisual: true,
+      url: 'file://' + indexFile.replace(/\\/g, '/'),
+      beforeParse: function (window) {
+        window.HTMLMediaElement.prototype.play = function () { this.__played = true; };
+        window.HTMLMediaElement.prototype.pause = function () { this.__paused = true; };
+        window.HTMLMediaElement.prototype.load = function () {};
+
+        var usable = true;
+        var mem = {};
+        try { window.localStorage.getItem('probe'); } catch (err) { skip(err); usable = false; }
+        if (!usable) {
+          Object.defineProperty(window, 'localStorage', {
+            configurable: true,
+            value: {
+              getItem: function (k) {
+                return Object.prototype.hasOwnProperty.call(mem, k) ? mem[k] : null;
+              },
+              setItem: function (k, v) { mem[k] = String(v); },
+              removeItem: function (k) { delete mem[k]; }
+            }
+          });
+        }
+      }
+    }).then(function (loaded) {
+      dom = loaded;
+      return waitForWindow(dom.window);
+    }).then(function () {
+      return runChecks(dom.window, suite);
+    }).then(function () {
+      resolve(suite);
+    }, reject);
+  });
+
+  var deadline = new Promise(function (resolveUnused, reject) {
+    deadlineTimer = setTimeout(function () {
+      reject(new Error('общий таймаут ' + (opts.deadlineMs || 60000) + ' мс'));
+    }, opts.deadlineMs || 60000);
+  });
+
+  return Promise.race([work, deadline]).then(function (result) {
+    clearTimeout(deadlineTimer);
+    closeDom(dom);
+    return result;
+  }, function (error) {
+    clearTimeout(deadlineTimer);
+    closeDom(dom);
+    throw error;
+  });
+}
+
+/* ------------------------------------------------------------
+   вспомогательные данные
+   ------------------------------------------------------------ */
+
+function m3u(rows) {
+  return '#EXTM3U\n' + rows.join('\n') + '\n';
+}
+
+function dataUrl(text) {
+  return 'data:text/plain,' + encodeURIComponent(text);
+}
+
+function pad2(n) {
+  var v = parseInt(n, 10);
+  return (v < 10 ? '0' : '') + v;
+}
+
+/* XMLTV: 'YYYYMMDDHHMMSS +0000' (parseXmltvDate понимает зону). */
+function xmltvStamp(ms) {
+  var d = new Date(ms);
+  return '' + d.getUTCFullYear() + pad2(d.getUTCMonth() + 1) + pad2(d.getUTCDate()) +
+    pad2(d.getUTCHours()) + pad2(d.getUTCMinutes()) + pad2(d.getUTCSeconds()) + ' +0000';
+}
+
+function epgXml(base, count, stepMs, channelId) {
+  var parts = ['<?xml version="1.0" encoding="UTF-8"?><tv>'];
+  parts.push('<channel id="' + channelId + '"><display-name>CH</display-name></channel>');
+  var i;
+  for (i = 0; i < count; i++) {
+    parts.push('<programme start="' + xmltvStamp(base + i * stepMs) +
+      '" stop="' + xmltvStamp(base + (i + 1) * stepMs) + '" channel="' + channelId + '">' +
+      '<title>P' + i + '</title></programme>');
+  }
+  parts.push('</tv>');
+  return parts.join('');
+}
+
+/* ------------------------------------------------------------
+   сами проверки
+   ------------------------------------------------------------ */
+
+function runChecks(win, suite) {
+  var doc = win.document;
+  var APP = win.OrbitApp;
+  var steps = [];
+
+  function ok(name, condition, extra) { check(suite, name, condition, extra); }
+  function equal(name, actual, expected) { eq(suite, name, actual, expected); }
+  function $(id) { return doc.getElementById(id); }
+  function hasClass(el, cls) { return !!(el && el.classList && el.classList.contains(cls)); }
+  function video() { return $('video'); }
+
+  function key(code) {
+    var event = new win.KeyboardEvent('keydown', { bubbles: true, cancelable: true });
+    Object.defineProperty(event, 'keyCode', { value: code });
+    Object.defineProperty(event, 'which', { value: code });
+    doc.dispatchEvent(event);
+  }
+
+  function channels() { return APP.channels(); }
+
+  function findChannel(id) {
+    var list = channels();
+    var i;
+    for (i = 0; i < list.length; i++) {
+      if (list[i].id === id) { return list[i]; }
+    }
+    return null;
+  }
+
+  function indexOfChannel(id) {
+    var list = channels();
+    var i;
+    for (i = 0; i < list.length; i++) {
+      if (list[i].id === id) { return i; }
+    }
+    return -1;
+  }
+
+  function loadPlaylist(text) {
+    return new Promise(function (resolve) {
+      var done = false;
+      var error = null;
+      var count = 0;
+      APP.loadPlaylistFromUrl(dataUrl(text), function (err, n) {
+        error = err;
+        count = n;
+        done = true;
+      });
+      waitUntil(function () { return done; }, 5000, 25).then(function (finished) {
+        resolve({ finished: finished, error: error, count: count });
+      });
+    });
+  }
+
+  function pill(q) {
+    return doc.querySelector('#quality-tray .q-pill[data-quality="' + q + '"]');
+  }
+
+  /* --- 1. модули и исходное качество --- */
+  steps.push(function () {
+    ok('js/playlist.js загружен', typeof win.OrbitPlaylist === 'object');
+    ok('js/app.js загружен', typeof APP === 'object');
+    equal('предпочтение качества по умолчанию', APP.state.quality, 1080);
+  });
+
+  /* --- 2. Fix 1: три строки одного tvg-id выживают целиком --- */
+  steps.push(function () {
+    var text = m3u([
+      '#EXTINF:-1 tvg-id="dup",DUP ONE',
+      'http://example.com/dup/one.ts',
+      '#EXTINF:-1 tvg-id="dup",DUP TWO',
+      'http://example.com/dup/two.ts',
+      '#EXTINF:-1 tvg-id="dup",DUP THREE',
+      'http://example.com/dup/three.ts'
+    ]);
+    var parsed = win.OrbitPlaylist.parseM3U(text);
+    equal('парсер выдал три уникальных id',
+      [parsed[0].id, parsed[1].id, parsed[2].id], ['dup', 'dup-2', 'dup-3']);
+    return loadPlaylist(text).then(function (res) {
+      equal('импорт добавил все три строки', res.count, 3);
+      var a = findChannel('pl-dup');
+      var b = findChannel('pl-dup-2');
+      var c = findChannel('pl-dup-3');
+      ok('все три канала живы в state', !!(a && b && c));
+      equal('у каждого свой адрес потока',
+        [a ? a.streams['1080'] : '', b ? b.streams['1080'] : '', c ? c.streams['1080'] : ''],
+        ['http://example.com/dup/one.ts', 'http://example.com/dup/two.ts',
+          'http://example.com/dup/three.ts']);
+    });
+  });
+
+  /* --- 3. Fix 1: повторный импорт не меняет id и ничего не добавляет --- */
+  steps.push(function () {
+    var text = m3u([
+      '#EXTINF:-1 tvg-id="dup",DUP ONE',
+      'http://example.com/dup/one.ts',
+      '#EXTINF:-1 tvg-id="dup",DUP TWO',
+      'http://example.com/dup/two.ts',
+      '#EXTINF:-1 tvg-id="dup",DUP THREE',
+      'http://example.com/dup/three.ts'
+    ]);
+    var before = channels().length;
+    return loadPlaylist(text).then(function (res) {
+      equal('повторный импорт ничего не добавил', res.count, 0);
+      equal('состав каналов не изменился', channels().length, before);
+      var a = findChannel('pl-dup');
+      equal('id и адрес стабильны между импортами',
+        [a ? a.id : '', a ? a.streams['1080'] : ''],
+        ['pl-dup', 'http://example.com/dup/one.ts']);
+    });
+  });
+
+  /* --- 4. Fix 1: pl- id не сталкивается с demo- id --- */
+  steps.push(function () {
+    var text = m3u([
+      '#EXTINF:-1 tvg-id="demo1",PL DEMO',
+      'http://example.com/pl-demo1.ts'
+    ]);
+    return loadPlaylist(text).then(function (res) {
+      equal('плейлист с tvg-id=demo1 импортирован', res.count, 1);
+      ok('канал плейлиста получил pl- id', !!findChannel('pl-demo1'));
+      ok('demo-канал конфига не затёрт', !!findChannel('demo1'));
+      ok('id плейлиста не равен demo- id',
+        !!findChannel('pl-demo1') && findChannel('pl-demo1').id !== 'demo1');
+    });
+  });
+
+  /* --- 5. Fix 2: слитая multi-quality строка переключает URL --- */
+  steps.push(function () {
+    var text = m3u([
+      '#EXTINF:-1 tvg-id="q",Q 1080',
+      'http://example.com/q/1080.m3u8',
+      '#EXTINF:-1 tvg-id="q",Q 720',
+      'http://example.com/q/720.m3u8'
+    ]);
+    return loadPlaylist(text).then(function (res) {
+      equal('multi-quality строка импортирована одним каналом', res.count, 1);
+      var channel = findChannel('pl-q');
+      ok('канал pl-q есть', !!channel);
+      equal('streams хранит оба адреса',
+        [channel ? channel.streams['1080'] : '', channel ? channel.streams['720'] : ''],
+        ['http://example.com/q/1080.m3u8', 'http://example.com/q/720.m3u8']);
+      APP.goPlayer();
+      APP.selectChannel(indexOfChannel('pl-q'));
+      equal('выбор канала играет 1080-адрес', video().src,
+        'http://example.com/q/1080.m3u8');
+      APP.setQuality(720);
+      equal('setQuality(720) меняет video.src на 720-адрес', video().src,
+        'http://example.com/q/720.m3u8');
+      ok('путь «У канала один поток» не сработал',
+        String($('toast').textContent).indexOf('один поток') < 0,
+        $('toast').textContent);
+    });
+  });
+
+  /* --- 6. Fix 4: catchup-enable и catchup-time переживают импорт --- */
+  steps.push(function () {
+    var text = m3u([
+      '#EXTINF:-1 tvg-id="cu-off" catchup="shift" timeshift="7" catchup-enable="0" catchup-time="86400",CU OFF',
+      'http://example.com/cu/off.ts',
+      '#EXTINF:-1 tvg-id="cu-on" catchup-enable="1" catchup-time="172800",CU ON',
+      'http://example.com/cu/on.ts',
+      '#EXTINF:-1 tvg-id="cu-time" catchup-time="86400",CU TIME',
+      'http://example.com/cu/time.ts'
+    ]);
+    return loadPlaylist(text).then(function (res) {
+      equal('catch-up строки импортированы', res.count, 3);
+      var off = findChannel('pl-cu-off');
+      var on = findChannel('pl-cu-on');
+      var timed = findChannel('pl-cu-time');
+      equal('catchup-enable="0" сохранён', off ? off.catchupEnable : 'нет', '0');
+      equal('catchup-time сохранён (off)', off ? off.catchupTime : -1, 86400);
+      equal('catchup-time сохранён (on)', on ? on.catchupTime : -1, 172800);
+      equal('catchup-enable="1" сохранён', on ? on.catchupEnable : 'нет', '1');
+      equal('catchup-time один задаёт срок', timed ? timed.catchupTime : -1, 86400);
+      var probe = { start: Date.now() - 3600000, stop: Date.now() - 1800000, title: 'x' };
+      equal('catchup-enable="0" гасит архив', win.OrbitCatchup.mode(off), '');
+      equal('catchup-enable="0" не строит архивный URL',
+        win.OrbitCatchup.build(off, probe, { now: Date.now() }), '');
+      equal('catchup-enable="1" включает shift-архив',
+        win.OrbitCatchup.mode(on), 'shift');
+      ok('catchup-time даёт рабочий шаблон архива',
+        win.OrbitCatchup.build(on, probe, { now: Date.now() })
+          .indexOf('http://example.com/cu/on.ts?utc=') === 0,
+        win.OrbitCatchup.build(on, probe, { now: Date.now() }));
+      equal('catchup-time без enable тоже включает архив',
+        win.OrbitCatchup.mode(timed), 'shift');
+    });
+  });
+
+  /* --- 7. Fix 5: поток '0' — AUTO, а не 1080p; меню не врёт ---
+     Xtream отдаёт канал с единственным потоком под ключом '0' (js/xtream.js);
+     его форма и добавляется в state — публичного импорта Xtream здесь нет. */
+  steps.push(function () {
+    var autoUrl = 'http://example.com/xt/auto.ts';
+    channels().push({
+      id: 'xt-auto', num: 99, name: 'XT AUTO', group: '', logo: '',
+      background: '#141414', streams: { '0': autoUrl }, alt: [], mp4: '',
+      epg: null, epgId: '', epgIdFixed: false, tvgId: 'auto-xt', tvgName: '',
+      tvgChno: 0, tvgRec: 0, catchup: '', catchupSource: '', catchupDays: 0,
+      catchupEnable: '', catchupTime: 0, catchupCorrection: 0, timeshift: '',
+      userAgent: '', referrer: '', xtream: null
+    });
+    var channel = channels()[channels().length - 1];
+    equal('единственный поток лежит под ключом 0',
+      channel ? channel.streams['0'] : '', autoUrl);
+    APP.goPlayer();
+    APP.selectChannel(channels().length - 1);
+    equal('плеер получил AUTO-адрес', video().src, autoUrl);
+    equal('бейдж шапки показывает AUTO', $('badge-quality').textContent, 'AUTO');
+    APP.setQuality(1080);
+    equal('смена предпочтения не выдаёт 1080p за качество потока',
+      $('badge-quality').textContent, 'AUTO');
+    ok('тост «один поток» тоже говорит AUTO',
+      String($('toast').textContent).indexOf('AUTO') >= 0 &&
+      String($('toast').textContent).indexOf('1080p') < 0,
+      $('toast').textContent);
+    ok('ни одна пилюля не помечена текущей',
+      !hasClass(pill(480), 'is-current') && !hasClass(pill(720), 'is-current') &&
+      !hasClass(pill(1080), 'is-current'));
+    ok('все пилюли честно недоступны',
+      hasClass(pill(480), 'is-off') && hasClass(pill(720), 'is-off') &&
+      hasClass(pill(1080), 'is-off'));
+    APP.goPlayer();
+    key(38);
+    key(38);
+    ok('меню качества не открывается для AUTO-канала',
+      !hasClass($('quality-tray'), 'is-on'));
+    ok('вместо выбора — тост про провайдера',
+      String($('toast').textContent).indexOf('провайдер') >= 0,
+      $('toast').textContent);
+  });
+
+  /* --- 8. Fix 3: anchor не даёт look-back'у съесть perChannel ---
+     Полный путь: app.startEpg -> EPGLIVE.create -> XHR -> parseXmltv ->
+     onUpdate -> S.epg -> guide. XHR подменён, чтобы не ходить в сеть. */
+  steps.push(function () {
+    var t0 = Date.now();
+    var gridBase = t0 - 6 * 3600000;
+    var xml = epgXml(gridBase, 120, 900000, 'ch1');
+    var RealXhr = win.XMLHttpRequest;
+    function FakeXhr() {
+      this.status = 200;
+      this.responseText = xml;
+      this.timeout = 0;
+    }
+    FakeXhr.prototype.open = function () {};
+    FakeXhr.prototype.send = function () { if (this.onload) { this.onload(); } };
+
+    var EpgLive = win.OrbitEpgLive;
+    var realCreate = EpgLive.create;
+    var captured = null;
+    EpgLive.create = function (options) {
+      captured = options;
+      return realCreate.call(EpgLive, options);
+    };
+    try {
+      win.XMLHttpRequest = FakeXhr;
+      APP.startEpg('', 'http://example.com/epg-live.xml');
+    } finally {
+      win.XMLHttpRequest = RealXhr;
+      EpgLive.create = realCreate;
+    }
+
+    ok('EPGLIVE.create получил опции', !!captured);
+    ok('anchor передан функцией (свежее время на каждый разбор)',
+      !!captured && typeof captured.anchor === 'function',
+      captured ? typeof captured.anchor : 'нет');
+    equal('perChannel остался 24', captured ? captured.perChannel : -1, 24);
+
+    var live = APP.epg();
+    var programmes = (live && live.programmes) ? live.programmes : [];
+    var past = 0;
+    var future = 0;
+    var k;
+    for (k = 0; k < programmes.length; k++) {
+      if (programmes[k].stop <= t0 + 1) { past++; } else { future++; }
+    }
+    equal('look-back сохранён целиком через весь путь', past, 24);
+    equal('perChannel ограничил только будущее', future, 24);
+    var nn = win.OrbitEpg.nowNext(programmes, t0 + 1);
+    equal('now пережил 6-часовой look-back', nn.now ? nn.now.title : 'нет', 'P24');
+    equal('next пережил 6-часовой look-back', nn.next ? nn.next.title : 'нет', 'P25');
+    var model = win.OrbitGuide.buildModel(
+      [{ id: 'g1', name: 'CH1', tvgId: 'ch1' }],
+      programmes,
+      { hours: 6, slotMinutes: 30, now: t0 + 1 }
+    );
+    var filled = 0;
+    var cells = model.rows[0] ? model.rows[0].cells : [];
+    var i;
+    for (i = 0; i < cells.length; i++) {
+      if (cells[i].programme) { filled++; }
+    }
+    equal('гид построил 12 колонок', cells.length, 12);
+    equal('заполнены все 12 ячеек', filled, 12);
+
+    /* Негативный контроль: тот же XML без anchor — прежнее поведение. */
+    var noAnchorEpg = null;
+    var ctrl = win.OrbitEpgLive.create({
+      url: 'http://example.com/epg-noanchor.xml',
+      request: function (u, cb) { cb(null, xml); },
+      storage: null,
+      now: function () { return t0 + 1; },
+      ttlMs: 0,
+      perChannel: 24,
+      onUpdate: function (epg) { noAnchorEpg = epg; }
+    });
+    ctrl.refresh(function () {});
+    var plainProgrammes = (noAnchorEpg && noAnchorEpg.programmes)
+      ? noAnchorEpg.programmes : [];
+    equal('без anchor сохранён только look-back', plainProgrammes.length, 24);
+    var plainNn = win.OrbitEpg.nowNext(plainProgrammes, t0 + 1);
+    equal('без anchor now пуст (поведение не изменилось)', plainNn.now, null);
+    var plainModel = win.OrbitGuide.buildModel(
+      [{ id: 'g1', name: 'CH1', tvgId: 'ch1' }],
+      plainProgrammes,
+      { hours: 6, slotMinutes: 30, now: t0 + 1 }
+    );
+    var plainFilled = 0;
+    var plainCells = plainModel.rows[0] ? plainModel.rows[0].cells : [];
+    for (i = 0; i < plainCells.length; i++) {
+      if (plainCells[i].programme) { plainFilled++; }
+    }
+    ok('без anchor гид заполняется не полностью', plainFilled < 12,
+      'filled=' + plainFilled);
+  });
+
+  return runSteps(steps);
+}
+
+/* ------------------------------------------------------------
+   --self-test: мутанты в копии приложения (OS temp, не репозиторий)
+   ------------------------------------------------------------ */
+
+var MUTATIONS = [
+  {
+    file: 'js/app.js',
+    name: 'Fix 1: id приложения снова выводится только из tvg-id',
+    search: "if (entry && typeof entry.id === 'string' && entry.id) {",
+    replace: 'if (false) {'
+  },
+  {
+    file: 'js/app.js',
+    name: 'Fix 2: streams слитой строки заменяются одним url',
+    search: 'if (!streamsFromRow) {',
+    replace: 'if (true) {'
+  },
+  {
+    file: 'js/app.js',
+    name: 'Fix 3: EPGLIVE.create больше не получает anchor',
+    search: 'anchor: function () { return Date.now(); },',
+    replace: 'anchor: undefined,'
+  },
+  {
+    file: 'js/playlist.js',
+    name: 'Fix 4: парсер выбрасывает catchup-enable',
+    search: "catchupEnable: normalizeCatchup(attributes['catchup-enable']),",
+    replace: "catchupEnable: '',"
+  },
+  {
+    file: 'js/app.js',
+    name: 'Fix 4: app-normalize выбрасывает catchupEnable',
+    search: "catchupEnable: e.catchupEnable || '',",
+    replace: "catchupEnable: '',"
+  },
+  {
+    file: 'js/app.js',
+    name: 'Fix 5: AUTO снова печатается как предпочтение',
+    search: "return (isFinite(q) && q > 0) ? (q + 'p') : 'AUTO';",
+    replace: "return (isFinite(q) && q > 0) ? (q + 'p') : (S.quality + 'p');"
+  }
+];
+
+function copyTree(source, target) {
+  fs.mkdirSync(target, { recursive: true });
+  var names = fs.readdirSync(source);
+  var i;
+  for (i = 0; i < names.length; i++) {
+    var from = path.join(source, names[i]);
+    var to = path.join(target, names[i]);
+    var stat = fs.statSync(from);
+    if (stat.isDirectory()) {
+      copyTree(from, to);
+    } else {
+      fs.copyFileSync(from, to);
+    }
+  }
+}
+
+function makeSandbox() {
+  var dir = path.join(os.tmpdir(), 'orbit-app-integration-' + process.pid + '-' + Date.now());
+  fs.mkdirSync(dir, { recursive: true });
+  fs.copyFileSync(path.join(ROOT, 'index.html'), path.join(dir, 'index.html'));
+  copyTree(path.join(ROOT, 'js'), path.join(dir, 'js'));
+  copyTree(path.join(ROOT, 'css'), path.join(dir, 'css'));
+  return dir;
+}
+
+function selfTest() {
+  var sandbox = null;
+  try {
+    sandbox = makeSandbox();
+  } catch (err) {
+    console.log('SELF-TEST FAIL: не удалось создать песочницу: ' + err.message);
+    process.exit(1);
+  }
+  console.log('SELF-TEST песочница: ' + sandbox);
+
+  function cleanup() {
+    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch (err) { skip(err); }
+  }
+
+  runSuite({ root: sandbox, quiet: true }).then(function (baseline) {
+    console.log('SELF-TEST baseline: ' + baseline.passed + ' passed, ' +
+      baseline.failed + ' failed, ' + baseline.checks + ' checks');
+    if (baseline.failed !== 0) {
+      console.log('SELF-TEST FAIL: baseline не зелёный: ' +
+        baseline.failures.slice(0, 6).join('; '));
+      cleanup();
+      process.exit(1);
+    }
+
+    var index = 0;
+    var caught = 0;
+    var broken = 0;
+
+    function next() {
+      if (index >= MUTATIONS.length) { return Promise.resolve(); }
+      var mutation = MUTATIONS[index];
+      index++;
+      var file = path.join(sandbox, mutation.file);
+      var original;
+      try {
+        original = fs.readFileSync(file, 'utf8');
+      } catch (err) {
+        broken++;
+        console.log('SABOTAGE FAIL: ' + mutation.name + ' (нет файла ' + mutation.file + ')');
+        return next();
+      }
+      var occurrences = original.split(mutation.search).length - 1;
+      if (occurrences !== 1) {
+        broken++;
+        console.log('SABOTAGE FAIL: ' + mutation.name +
+          ' (цель мутации встречается ' + occurrences + ' раз)');
+        return next();
+      }
+      fs.writeFileSync(file, original.replace(mutation.search, mutation.replace), 'utf8');
+
+      function restore() {
+        try { fs.writeFileSync(file, original, 'utf8'); } catch (err) { skip(err); }
+      }
+
+      return runSuite({ root: sandbox, quiet: true }).then(function (result) {
+        var failed = result.failed > 0;
+        if (failed) { caught++; } else { broken++; }
+        console.log('SABOTAGE ' + (failed ? 'PASS' : 'FAIL') + ': ' + mutation.name +
+          ' (' + result.failed + ' FAIL)');
+        if (failed) {
+          console.log('    e.g. ' + result.failures.slice(0, 3).join('; '));
+        }
+        restore();
+        return next();
+      }, function (error) {
+        broken++;
+        console.log('SABOTAGE FAIL: ' + mutation.name +
+          ' (мутация сломала загрузку/прогон: ' + error.message + ')');
+        restore();
+        return next();
+      });
+    }
+
+    return next().then(function () {
+      cleanup();
+      console.log('');
+      console.log('MUTATIONS: ' + MUTATIONS.length + ', passed: ' + caught +
+        ', failed: ' + broken);
+      console.log('RESULT: ' + (broken === 0 && caught === MUTATIONS.length ? 'PASS' : 'FAIL'));
+      process.exit(broken === 0 && caught === MUTATIONS.length ? 0 : 1);
+    });
+  }).catch(function (err) {
+    console.log('SELF-TEST FAIL: ' + (err && err.stack ? err.stack : err));
+    cleanup();
+    process.exit(1);
+  });
+}
+
+/* ------------------------------------------------------------
+   запуск
+   ------------------------------------------------------------ */
+
+if (SELF_TEST) {
+  selfTest();
+} else {
+  runSuite({}).then(function (suite) {
+    console.log('');
+    console.log('passed: ' + suite.passed + ', failed: ' + suite.failed +
+      ', checks: ' + suite.checks);
+    console.log('RESULT: ' + (suite.failed === 0 ? 'PASS' : 'FAIL'));
+    process.exit(suite.failed === 0 ? 0 : 1);
+  }, function (error) {
+    console.log('FAIL: ' + (error && error.stack ? error.stack : error));
+    process.exit(1);
+  });
+}
