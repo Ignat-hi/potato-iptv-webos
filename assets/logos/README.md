@@ -13,19 +13,21 @@ assets/logos/<channelId>.<ext>
 * `<channelId>` is the `id` field of the channel object in `js/channels.js` — the same string, lowercase,
   no spaces, no transliteration of the display name. Example: the channel object whose `id` is `ntv`
   uses `assets/logos/ntv.png`.
-* `<ext>` is one of `png`, `svg`, `jpg` (in that preference order).
+* `<ext>` is one of `png`, `svg`, `jpg`. The channel's `logo` field in `js/channels.js` must name the
+  same file: the app loads that exact path and does not try other extensions.
 * Exactly one file per channel ID. Do not add `ntv.png` *and* `ntv.svg`: pick the better source.
 
-## Resolution order in the app
+## What the app loads
 
-For a channel card with ID `<id>`, the launcher tries, in this order:
+The launcher does **not** probe extensions. For a channel card it requests exactly one URL — the
+string in the channel's `logo` field (`js/channels.js`) — and then:
 
-1. `assets/logos/<id>.png`
-2. `assets/logos/<id>.svg`
-3. `assets/logos/<id>.jpg`
-4. **Text fallback:** the channel's NAME is rendered as text on the card (no image, no error state).
+1. if the image loads, the card shows it;
+2. if the file is missing or fails to decode, the image element is hidden and the channel's NAME is
+   rendered as text on the card.
 
-The text fallback is the normal, intended result for a channel without a logo file — a missing logo is
+There is therefore no `png -> svg -> jpg` chain: a failed `.png` is not retried as `.svg`, and the
+text fallback is the normal, intended result for a channel without a logo file — a missing logo is
 never an error and never shows a placeholder image.
 
 ## Demo channels
@@ -33,6 +35,16 @@ never an error and never shows a placeholder image.
 `demo1`, `demo2` and `demo3` (see `js/channels.js`) intentionally have **no** logo files and must keep
 using the text fallback. Do not create `demo1.png`, `demo2.png`, `demo3.png` (or `.svg` / `.jpg`) and do
 not invent artwork for them: they are sample entries, not real broadcasters.
+
+## Current channel list
+
+The `ntv` entry is currently disabled in `js/channels.js`: the webOS media element cannot fetch
+the stream from `cdn.ntv.ru` directly. As of 2026-12-07 all five archived stream URLs answer 200
+(206 with `Range`) to the exact TV profile, and an in-page XHR also gets 200, yet `<video>`
+still stalls silently after `loadstart` (`readyState 0`, `networkState 2`, no error; a 404
+playlist looks identical). A LAN byte relay (`tools/companion`) was verified to play it
+(`readyState 4`, 60 s buffered). `ntv.png` is kept so the entry can be restored with a relay;
+it remains the naming example used above.
 
 ## Guidelines for new logos
 

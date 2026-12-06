@@ -20,8 +20,9 @@
 #   * качество берётся из названия или из адреса: 1080 / 720 / 480.
 #     Без цифры в названии канал помечается как AUTO, и плеер играет то,
 #     что отдаёт сервер;
-#   * если качеств несколько, добавьте по строке #EXTINF на каждый вариант —
-#     launcher объединит их в один канал с потоками 1080/720/480;
+#   * ОДНА пара #EXTINF + URL — один канал. Строки с одинаковым tvg-id НЕ
+#     объединяются: каждый адрес станет отдельным каналом. Несколько
+#     качеств одного канала задаются в js/channels.js (поле streams);
 #   * строки, начинающиеся с "#", — комментарии, они игнорируются;
 #     пустые строки тоже игнорируются;
 #   * строка с адресом БЕЗ предшествующего #EXTINF тоже работает: канал
@@ -29,24 +30,51 @@
 #   * прямой файл .mp4 подходит как запасной вариант воспроизведения.
 # =============================================================================
 
-# --- НТВ: реальные записи из папки m3u/ -------------------------------------
-#EXTINF:-1 tvg-id="ntv" tvg-logo="https://iptvx.one/picons/ntv.png" group-title="Общественные",НТВ (HD)
-http://cdn2.ntv.ru/ntv0_hd/playlist.m3u8
+# --- НТВ: прямой fetch с телевизора не работает ------------------------------
+# 2026-12-07: все пять адресов cdn.ntv.ru отвечают 200 (206 с Range) профилю
+# медиаэлемента, XHR из страницы приложения тоже получает 200 и читает тело.
+# Но <video> webOS 3.0 всё равно стоит на loadstart (readyState 0,
+# networkState 2, error нет) — 404-плейлист выглядит точно так же.
+# Gzip, TLS и Referer исключены. Байтовый relay (tools/companion) отдаёт
+# телевизору плейлист и сегменты — и канал играет (readyState 4, буфер 60 с).
+# Поэтому на TV эти строки без relay не играют; прокси с Referer не помогает.
+# Master ntv0_hd/playlist.m3u8 вдобавок содержит группу EXT-X-MEDIA
+# TYPE=SUBTITLES (на ней webOS 3.0 зависает), а дочерние варианты часто
+# приезжают gzip. Поэтому ниже прямые media-плейлисты без субтитров
+# (с ПК: Content-Encoding отсутствует, замерено 2026-11-30).
+#EXTINF:-1 tvg-id="ntv" tvg-logo="https://iptvx.one/picons/ntv.png" group-title="Общественные",НТВ (нужен relay)
+https://cdn.ntv.ru/ntv0_hd/tracks-v2a1/mono.m3u8?filter.tracks=v2a1
 
-# Вариант 720p записан в исходном файле одной строкой без #EXTINF.
-https://cdn.ntv.ru/ntv0_foreign/tracks-v1a1/mono.m3u8
+# Отдельная строка без #EXTINF — это САМОСТОЯТЕЛЬНЫЙ канал с именем из
+# адреса ("mono"), а не 720p-вариант НТВ выше: слияния по tvg-id в
+# приложении нет. Без ?filter.tracks= CDN отдаёт этот плейлист сжатым
+# (gzip), а webOS 3.0 такой манифест не разбирает — параметр возвращает
+# чистый текст.
+https://cdn.ntv.ru/ntv0_foreign/tracks-v1a1/mono.m3u8?filter.tracks=v1a1
 
-# --- Тестовые потоки (проверены 2026-11-25, все HTTP 200) -------------------
-#EXTINF:-1 tvg-id="mux.x36xhzz" tvg-logo="https://test-streams.mux.dev/mux-logo.png" group-title="Тесты",Mux x36xhzz
-https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8
+# --- Тестовые потоки (проверены 2026-12-06 в эмуляторе webOS 3.0) ----------
+# Играют: media-плейлист mux, Apple 4x3 gear4, Unified Streaming ToS.
+# Master mux x36xhzz в эмуляторе падает (код 3), поэтому ниже его media-
+# плейлист. Групп EXT-X-MEDIA TYPE=SUBTITLES нет (на них webOS 3.0 виснет).
+# tvg-logo намеренно пуст: https://test-streams.mux.dev/mux-logo.png отдаёт 404,
+# а пустое поле — штатный текстовый фолбэк карточки.
+#EXTINF:-1 tvg-id="mux.x36xhzz" tvg-logo="" group-title="Тесты",Mux x36xhzz (media)
+https://test-streams.mux.dev/x36xhzz/url_0/193039199_mp4_h264_aac_hd_7.m3u8
 
-#EXTINF:-1 tvg-id="apple.bipbop" tvg-logo="" group-title="Тесты",Apple BipBop Advanced (TS)
-https://devstreaming-cdn.apple.com/videos/streaming/examples/img_bipbop_adv_example_ts/master.m3u8
+# Бывший img_bipbop_adv_example_ts/master.m3u8 содержал группу SUBTITLES,
+# а прямой v5/prog_index.m3u8 идёт без звука. Берём 4x3 gear4: TS, звук и
+# видео в одном сегменте, 960x720.
+#EXTINF:-1 tvg-id="apple.bipbop.4x3" tvg-logo="" group-title="Тесты",Apple BipBop 4x3 (TS)
+https://devstreaming-cdn.apple.com/videos/streaming/examples/bipbop_4x3/gear4/prog_index.m3u8
 
-#EXTINF:-1 tvg-id="mux.tosismc" group-title="Тесты",Mux ToS ISMC
-https://test-streams.mux.dev/tos_ismc/main.m3u8
+# Бывший tos_ismc/main.m3u8 — master с SUBTITLES, а его вариант tos_1080p —
+# fMP4. Unified Streaming отдаёт тот же фильм обычным TS без EXT-X-MEDIA.
+#EXTINF:-1 tvg-id="unified.tos" group-title="Тесты",Tears of Steel (Unified Streaming, TS)
+https://demo.unified-streaming.com/k8s/features/stable/video/tears-of-steel/tears-of-steel.ism/tears-of-steel-audio_eng=128002-video_eng=2200000.m3u8
 
 # --- Пример канала со всеми атрибутами и явным качеством --------------------
+# Адрес ниже — только пример формата: это master-плейлист, а master'ы на TV
+# могут не играть. Для телевизора берите готовый media-плейлист.
 #EXTINF:-1 tvg-id="example.720" tvg-logo="assets/logos/example.png" group-title="Примеры",Пример канала 720p
 https://test-streams.mux.dev/pts_shift/master.m3u8
 

@@ -1,7 +1,13 @@
 assets/icons/ - provenance of the raw icon sources for js/icons.js
 
 Library : Lucide (https://lucide.dev) via lucide-static@1.80.0
-Licence : ISC (Lucide ships ISC, not MIT; the header of every downloaded file says so)
+Licence : ISC — Copyright (c) 2026 Lucide Icons and Contributors;
+          icons derived from Feather — MIT, Copyright (c) 2013-present
+          Cole Bemis. The full upstream licence text (both parts) is in
+          assets/icons/LICENSE; every downloaded SVG keeps its own short
+          "<!-- @license ... ISC -->" header comment.
+          Feather-derived icons in the set below: check, chevron-down,
+          chevron-up, plus, power, search, x.
 URL     : https://unpkg.com/lucide-static@1.80.0/icons/<name>.svg
 Format  : untouched downloads, original Lucide file names, 24x24, stroke 2, currentColor
 

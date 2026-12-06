@@ -1,0 +1,229 @@
+/* ============================================================
+   Orbit IPTV — EPG guide (js/guide.js)
+   ------------------------------------------------------------
+   Сетка телепрограммы на сцене 1920x1080. Тёмная тема проекта:
+   чёрный #000, панели #141414, белые хайрлайны 2px, фокус #ff2d78.
+   Без CSS-переменных, grid, clamp() и селекторов новее Chromium 38.
+   Файл самодостаточен: подключается отдельным <link> после style.css.
+   ============================================================ */
+
+/* ---------- контейнер: накладка поверх экрана приложения ---------- */
+.guide {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1920px;
+  height: 1080px;
+  background: #000000;
+  z-index: 30;
+  opacity: 0;
+  visibility: hidden;
+  font-family: "LG Smart UI", "Inter", "Roboto", "Helvetica Neue", Arial, sans-serif;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-transition: opacity 180ms linear;
+  transition: opacity 180ms linear;
+}
+/* файл не полагается на глобальный * { box-sizing } из style.css */
+.guide,
+.guide * {
+  box-sizing: border-box;
+}
+.guide.is-open {
+  opacity: 1;
+  visibility: visible;
+}
+
+/* ---------- шапка ---------- */
+.guide-head {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1920px;
+  height: 96px;
+  background: #141414;
+}
+.guide-title {
+  position: absolute;
+  left: 64px;
+  top: 0;
+  height: 96px;
+  line-height: 96px;
+  font-size: 34px;
+  font-weight: 900;
+  letter-spacing: 0.14em;
+  color: #ffffff;
+  white-space: nowrap;
+}
+.guide-clock {
+  position: absolute;
+  right: 64px;
+  top: 0;
+  height: 96px;
+  line-height: 96px;
+  font-size: 28px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: rgba(255,255,255,0.62);
+  white-space: nowrap;
+}
+
+/* ---------- шкала времени ----------
+   left/right совпадают с .guide-track, поэтому подписи слотов стоят
+   ровно над колонками сетки. */
+.guide-times {
+  position: absolute;
+  left: 300px;
+  right: 48px;
+  top: 96px;
+  height: 64px;
+  border-bottom: 2px solid #ffffff;
+}
+.guide-time {
+  position: absolute;
+  top: 0;
+  height: 64px;
+  line-height: 64px;
+  padding-left: 12px;
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: rgba(255,255,255,0.70);
+  white-space: nowrap;
+}
+
+/* ---------- тело: ряды каналов ---------- */
+.guide-body {
+  position: absolute;
+  left: 0;
+  top: 162px;
+  width: 1920px;
+  bottom: 0;
+  overflow: hidden;
+}
+/* Ряд позиционируется из js/guide.js: position:absolute, top = row * 92px.
+   height 84px + 8px зазора = ROW_STEP 92 (константы ROW_HEIGHT/ROW_STEP
+   в js/guide.js); зазор создаёт абсолютный top, margin/position не участвуют. */
+.guide-row {
+  width: 1920px;
+  height: 84px;
+}
+
+/* колонка канала */
+.guide-channel {
+  position: absolute;
+  left: 48px;
+  top: 0;
+  width: 220px;
+  height: 84px;
+  line-height: 84px;
+  padding-left: 18px;
+  background: #141414;
+  border-left: 4px solid #ffffff;
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* дорожка сетки: left/right те же, что у .guide-times и .guide-now-layer */
+.guide-track {
+  position: absolute;
+  left: 300px;
+  right: 48px;
+  top: 0;
+  height: 84px;
+}
+
+/* ---------- ячейка слота ---------- */
+.guide-cell {
+  position: absolute;
+  top: 0;
+  height: 84px;
+  background: #141414;
+  border: 2px solid #000000;
+  overflow: hidden;
+  -webkit-transition: background-color 140ms linear, border-color 140ms linear;
+  transition: background-color 140ms linear, border-color 140ms linear;
+}
+.guide-cell.has-programme {
+  background: #1b1b1b;
+}
+.guide-cell.is-empty {
+  background: #0a0a0a;
+}
+/* живая передача: белая полоса слева (фокус остаётся магентовым).
+   Класс ставится только первой ячейке передачи в окне (js/guide.js),
+   иначе полоса повторялась бы на каждой получасовой границе. */
+.guide-cell.is-live {
+  border-left: 4px solid #ffffff;
+}
+.guide-cell.is-focused {
+  background: #ff2d78;
+  border-color: #ff2d78;
+}
+
+.guide-cell-title {
+  position: absolute;
+  left: 14px;
+  right: 12px;
+  top: 25px;
+  height: 34px;
+  line-height: 34px;
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ---------- линия «сейчас» ----------
+   Слой — сосед .guide-body, а не его ребёнок: внутри прокручиваемого тела
+   маркер уезжал вместе с рядами. top совпадает с .guide-body (162px). */
+.guide-now-layer {
+  position: absolute;
+  left: 300px;
+  right: 48px;
+  top: 162px;
+  bottom: 0;
+  z-index: 5;
+  pointer-events: none;
+}
+.guide-now {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  margin-left: -1px;
+  background: #ffffff;
+}
+
+/* ---------- пустое состояние ---------- */
+.guide-empty {
+  position: absolute;
+  left: 0;
+  top: 420px;
+  width: 1920px;
+  text-align: center;
+  display: none;
+}
+.guide-empty.is-on {
+  display: block;
+}
+.guide-empty-title {
+  font-size: 48px;
+  font-weight: 900;
+  letter-spacing: 0.12em;
+  color: #ffffff;
+}
+.guide-empty-sub {
+  margin-top: 18px;
+  font-size: 24px;
+  letter-spacing: 0.06em;
+  color: rgba(255,255,255,0.62);
+}

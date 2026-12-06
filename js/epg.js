@@ -1,4 +1,27 @@
 /*
+ * Copyright 2026 lennylxx
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * ---------------------------------------------------------------------------
+ * Portions of this file are an ES5 translation, modified for this project, of
+ * helper functions from lennylxx/webos-iptv-player/src/parsers/xmltv-parser.ts
+ * (Apache-2.0): isSpace, decodeEntities, readDigits, daysInMonth,
+ * parseTimestamp. The rest of the file is original Potato IPTV code.
+ * Full license text: licenses/Apache-2.0.txt; see THIRD_PARTY_NOTICES.md.
+ */
+
+/*
  * js/epg.js — Orbit IPTV: XMLTV, EPG-источник из M3U и «сейчас/далее».
  * Target: LG webOS 3.0 (Chromium 38). Strict ES5, single global, no dependencies.
  *
@@ -15,19 +38,27 @@
  *       start/stop — миллисекунды epoch. options:
  *         from, to    — границы окна (epoch ms или Date): остаются только
  *                       программы, пересекающиеся с [from, to);
- *         channelIds  — массив id: остаются только эти каналы;
- *         limit       — максимум программ (беречь память на ТВ);
- *         lang        — предпочитаемый язык <title>/<desc> (например 'ru').
+ *         channelIds  — массив id: остаются только эти каналы (пустой — все);
+ *         limit       — максимум программ; 0/не задан — без глобального лимита;
+ *         perChannel  — максимум программ на канал; 0/не задан — без лимита;
+ *         anchor      — опорное время (epoch ms или Date) для perChannel:
+ *                       программы, закончившиеся не позже anchor (look-back
+ *                       окна), лимит не расходуют, а передача в эфире в момент
+ *                       anchor остаётся всегда. Без anchor лимит считается по
+ *                       всему окну, как раньше;
+ *         lang        — предпочитаемый язык <title>/<desc> (например 'ru');
+ *                       сравниваются основные подтеги: 'ru' == 'ru-RU'.
  *       Ничего не бросает: на мусоре возвращает пустые массивы.
  *       Программа без stop (прямой эфир) получает stop = start.
  *
  *   parseXmltvDate('20261129120000 +0300') -> epoch ms | null
- *       Формат XMLTV: YYYYMMDDhhmmss, необязательные пробелы и ±HHMM.
- *       Без зоны время считается UTC.
+ *       Формат XMLTV: YYYYMMDDhhmmss, необязательные пробелы и ±HHMM;
+ *       допускаются усечённые даты YYYY, YYYYMM, YYYYMMDD, ... (недостающие
+ *       поля — 1 для месяца/дня, 0 для времени). Без зоны время — UTC.
  *
  *   matchChannelId(channel, epgChannels) -> 'ntv' | ''
  *       Сначала точное совпадение tvgId с id, потом без регистра, затем
- *       по display-name (нижний регистр, без пунктуации).
+ *       по display-name и tvg-name (нижний регистр, без пунктуации).
  *
  *   nowNext(programmes, now) -> { now: programme|null, next: programme|null }
  *       «Сейчас» — start <= now < stop; при пересечении побеждает более
@@ -50,6 +81,68 @@
   var ENTITY_PATTERN = /&(#x[0-9a-fA-F]+|#[0-9]+|amp|lt|gt|quot|apos);/gi;
   var CDATA_OPEN = '<![CDATA[';
   var CDATA_CLOSE = ']]>';
+
+  /* 'ru-RU' и 'ru_RU' совпадают с предпочтительным основным подтегом 'ru'. */
+  function primaryLang(value) {
+    var text = trimText(value).toLowerCase();
+    var cut = text.search(/[_-]/);
+    return cut < 0 ? text : text.slice(0, cut);
+  }
+
+  function isSelfClosingTag(tagText) {
+    return /\/\s*>$/.test(tagText);
+  }
+
+  /* Конец тега: '>' внутри кавычек атрибута (channel="a>b") не считается. */
+  function findTagEnd(text, start) {
+    var quote = 0;
+    var cursor;
+    var code;
+    for (cursor = start; cursor < text.length; cursor++) {
+      code = text.charCodeAt(cursor);
+      if (quote) {
+        if (code === quote) {
+          quote = 0;
+        }
+      } else if (code === 34 || code === 39) {
+        quote = code;
+      } else if (code === 62) {
+        return cursor;
+      }
+    }
+    return -1;
+  }
+
+  /* XML-комментарии — не элементы: вырезаем их, не задевая CDATA. */
+  function stripComments(text) {
+    var out = '';
+    var index = 0;
+    while (index < text.length) {
+      var comment = text.indexOf('<!--', index);
+      if (comment < 0) {
+        out += text.slice(index);
+        break;
+      }
+      var cdata = text.indexOf(CDATA_OPEN, index);
+      if (cdata >= 0 && cdata < comment) {
+        var cdataEnd = text.indexOf(CDATA_CLOSE, cdata + CDATA_OPEN.length);
+        if (cdataEnd < 0) {
+          out += text.slice(index);
+          break;
+        }
+        out += text.slice(index, cdataEnd + CDATA_CLOSE.length);
+        index = cdataEnd + CDATA_CLOSE.length;
+        continue;
+      }
+      out += text.slice(index, comment);
+      var commentEnd = text.indexOf('-->', comment + 4);
+      if (commentEnd < 0) {
+        break;
+      }
+      index = commentEnd + 3;
+    }
+    return out;
+  }
 
   function hasOwn(object, key) {
     return Object.prototype.hasOwnProperty.call(object, key);
@@ -164,20 +257,29 @@
 
   function parseXmltvDate(value) {
     var text = trimText(value);
-    if (text.length < 14) {
+    /* xmltv.dtd разрешает усечённые даты: YYYY, YYYYMM, YYYYMMDD, ... */
+    var digits = 0;
+    while (digits < text.length) {
+      var code = text.charCodeAt(digits);
+      if (code < 48 || code > 57) {
+        break;
+      }
+      digits++;
+    }
+    if (digits !== 4 && digits !== 6 && digits !== 8 && digits !== 10 && digits !== 12 && digits !== 14) {
       return null;
     }
     var year = readDigits(text, 0, 4);
-    var month = readDigits(text, 4, 2);
-    var day = readDigits(text, 6, 2);
-    var hour = readDigits(text, 8, 2);
-    var minute = readDigits(text, 10, 2);
-    var second = readDigits(text, 12, 2);
+    var month = digits >= 6 ? readDigits(text, 4, 2) : 1;
+    var day = digits >= 8 ? readDigits(text, 6, 2) : 1;
+    var hour = digits >= 10 ? readDigits(text, 8, 2) : 0;
+    var minute = digits >= 12 ? readDigits(text, 10, 2) : 0;
+    var second = digits >= 14 ? readDigits(text, 12, 2) : 0;
     if (year < 1 || month < 1 || month > 12 || day < 1 || day > daysInMonth(year, month) ||
         hour < 0 || hour > 23 || minute < 0 || minute > 59 || second < 0 || second > 59) {
       return null;
     }
-    var cursor = 14;
+    var cursor = digits;
     while (cursor < text.length && isSpaceCode(text.charCodeAt(cursor))) {
       cursor++;
     }
@@ -194,7 +296,16 @@
       }
       offsetMinutes = (offsetHours * 60 + offsetMins) * (sign === 45 ? -1 : 1);
     }
-    return Date.UTC(year, month - 1, day, hour, minute, second) - offsetMinutes * 60000;
+    var epoch = Date.UTC(year, month - 1, day, hour, minute, second);
+    if (year < 100) {
+      /* Date.UTC отображает годы 0-99 в 1900-1999; возвращаем настоящий
+         год до сдвига на часовой пояс, иначе переход через Новый год
+         (31.12 21:30Z для 01.01 00:30+0300) уедет на год. */
+      var corrected = new Date(epoch);
+      corrected.setUTCFullYear(year);
+      epoch = corrected.getTime();
+    }
+    return epoch - offsetMinutes * 60000;
   }
 
   // Возвращает индекс открывающего тега <name ...>, но не <namex и не </name>.
@@ -214,18 +325,28 @@
     }
   }
 
+  /* Текст элемента = обычный текст (со сущностями) + содержимое CDATA,
+     склеенные по порядку; разметка CDATA в результат не попадает. */
   function elementContentText(content) {
     var text = toText(content);
-    var start = 0;
-    while (start < text.length && isSpaceCode(text.charCodeAt(start))) {
-      start++;
+    var out = '';
+    var index = 0;
+    while (index < text.length) {
+      var open = text.indexOf(CDATA_OPEN, index);
+      if (open < 0) {
+        out += decodeEntities(text.slice(index));
+        break;
+      }
+      out += decodeEntities(text.slice(index, open));
+      var end = text.indexOf(CDATA_CLOSE, open + CDATA_OPEN.length);
+      if (end < 0) {
+        out += text.slice(open + CDATA_OPEN.length);
+        break;
+      }
+      out += text.slice(open + CDATA_OPEN.length, end);
+      index = end + CDATA_CLOSE.length;
     }
-    if (text.slice(start, start + 9) === CDATA_OPEN) {
-      var end = text.indexOf(CDATA_CLOSE, start + 9);
-      var inner = end < 0 ? text.slice(start + 9) : text.slice(start + 9, end);
-      return collapse(inner);
-    }
-    return collapse(decodeEntities(text));
+    return collapse(out);
   }
 
   function readElementText(body, name, lang) {
@@ -234,26 +355,33 @@
     var hasFirst = false;
     var preferred = '';
     var hasPreferred = false;
+    var closeTag = '</' + name + '>';
     while (true) {
       var open = findOpeningTag(body, name, cursor);
       if (open < 0) {
         break;
       }
-      var openEnd = body.indexOf('>', open);
+      var openEnd = findTagEnd(body, open);
       if (openEnd < 0) {
         break;
       }
-      var close = body.indexOf('</' + name + '>', openEnd + 1);
+      var tag = body.slice(open, openEnd + 1);
+      if (isSelfClosingTag(tag)) {
+        cursor = openEnd + 1;
+        continue;
+      }
+      var close = body.indexOf(closeTag, openEnd + 1);
       if (close < 0) {
         break;
       }
-      var attributes = parseAttributes(body.slice(open, openEnd + 1));
+      var attributes = parseAttributes(tag);
       var text = elementContentText(body.slice(openEnd + 1, close));
       if (!hasFirst) {
         first = text;
         hasFirst = true;
       }
-      if (lang && trimText(attributes.lang).toLowerCase() === lang) {
+      var elementLang = attributes.lang !== undefined ? attributes.lang : attributes['xml:lang'];
+      if (lang && primaryLang(elementLang) === lang) {
         preferred = text;
         hasPreferred = true;
         break;
@@ -264,36 +392,62 @@
     return hasFirst ? first : '';
   }
 
+  /* icon внутри rating/star-rating — иконка рейтинга, а не передачи:
+     берём только прямой дочерний <icon> программы. */
+  function hasOpenBlock(body, name, position) {
+    var lastOpen = body.lastIndexOf('<' + name, position);
+    if (lastOpen < 0) {
+      return false;
+    }
+    var lastClose = body.lastIndexOf('</' + name + '>', position);
+    return lastClose < lastOpen;
+  }
+
+  function insideRatingBlock(body, position) {
+    return hasOpenBlock(body, 'rating', position) || hasOpenBlock(body, 'star-rating', position);
+  }
+
   function findIconSrc(body) {
-    var open = findOpeningTag(body, 'icon', 0);
-    if (open < 0) {
-      return '';
+    var cursor = 0;
+    while (true) {
+      var open = findOpeningTag(body, 'icon', cursor);
+      if (open < 0) {
+        return '';
+      }
+      var openEnd = findTagEnd(body, open);
+      if (openEnd < 0) {
+        return '';
+      }
+      if (!insideRatingBlock(body, open)) {
+        var attributes = parseAttributes(body.slice(open, openEnd + 1));
+        var src = trimText(attributes.src);
+        if (src) {
+          return src;
+        }
+      }
+      cursor = openEnd + 1;
     }
-    var openEnd = body.indexOf('>', open);
-    if (openEnd < 0) {
-      return '';
-    }
-    var attributes = parseAttributes(body.slice(open, openEnd + 1));
-    return trimText(attributes.src);
   }
 
   function parseChannels(text) {
     var channels = [];
     var cursor = 0;
+    var channelClose = '</channel>';
+    var nameCloseTag = '</display-name>';
     while (true) {
       var open = findOpeningTag(text, 'channel', cursor);
       if (open < 0) {
         break;
       }
-      var openEnd = text.indexOf('>', open);
+      var openEnd = findTagEnd(text, open);
       if (openEnd < 0) {
         break;
       }
       var tag = text.slice(open, openEnd + 1);
-      var selfClosing = /\/\s*>$/.test(tag);
+      var selfClosing = isSelfClosingTag(tag);
       var close = openEnd + 1;
       if (!selfClosing) {
-        close = text.indexOf('</channel>', openEnd + 1);
+        close = text.indexOf(channelClose, openEnd + 1);
         if (close < 0) {
           break;
         }
@@ -309,11 +463,16 @@
           if (nameOpen < 0) {
             break;
           }
-          var nameOpenEnd = body.indexOf('>', nameOpen);
+          var nameOpenEnd = findTagEnd(body, nameOpen);
           if (nameOpenEnd < 0) {
             break;
           }
-          var nameClose = body.indexOf('</display-name>', nameOpenEnd + 1);
+          var nameTag = body.slice(nameOpen, nameOpenEnd + 1);
+          if (isSelfClosingTag(nameTag)) {
+            nameCursor = nameOpenEnd + 1;
+            continue;
+          }
+          var nameClose = body.indexOf(nameCloseTag, nameOpenEnd + 1);
           if (nameClose < 0) {
             break;
           }
@@ -363,23 +522,27 @@
     var to = toEpoch(settings.to);
     var channelIds = settings.channelIds;
     var limit = settings.limit;
+    var perChannel = settings.perChannel;
+    var anchor = settings.anchor;
+    var counts = {};
     var lang = settings.lang;
     var cursor = 0;
+    var programmeClose = '</programme>';
     while (true) {
       var open = findOpeningTag(text, 'programme', cursor);
       if (open < 0) {
         break;
       }
-      var openEnd = text.indexOf('>', open);
+      var openEnd = findTagEnd(text, open);
       if (openEnd < 0) {
         break;
       }
       var tag = text.slice(open, openEnd + 1);
-      if (/\/\s*>$/.test(tag)) {
+      if (isSelfClosingTag(tag)) {
         cursor = openEnd + 1;
         continue;
       }
-      var close = text.indexOf('</programme>', openEnd + 1);
+      var close = text.indexOf(programmeClose, openEnd + 1);
       if (close < 0) {
         break;
       }
@@ -394,11 +557,28 @@
       if (stop === null || stop < start) {
         stop = start;
       }
-      if (channelIds && !hasOwn(channelIds, channel)) {
+      if (channelIds && !hasOwn(channelIds, '#' + channel)) {
         continue;
       }
       if (!overlapsWindow(start, stop, from, to)) {
         continue;
+      }
+      /* Ограничение на канал, а не на документ: иначе первые каналы
+         съедают весь бюджет, и дальше телепрограммы нет вовсе.
+         С anchor программы, закончившиеся до опорного времени (look-back
+         окна), лимит не расходуют, иначе 6-часовой хвост съедает now/next;
+         передача в эфире в момент anchor остаётся даже сверх лимита. */
+      if (perChannel) {
+        var countKey = '#' + channel;
+        var seen = counts[countKey] || 0;
+        var eligible = anchor === null || stop > anchor;
+        var airing = anchor !== null && start <= anchor && anchor < stop;
+        if (eligible) {
+          if (seen >= perChannel && !airing) {
+            continue;
+          }
+          counts[countKey] = seen + 1;
+        }
       }
       var body = text.slice(openEnd + 1, close);
       programmes.push({
@@ -430,18 +610,24 @@
       if (channelIds && typeof channelIds.length === 'number' && channelIds.length > 0) {
         idMap = {};
         for (index = 0; index < channelIds.length; index++) {
-          idMap[toText(channelIds[index])] = true;
+          var key = '#' + trimText(channelIds[index]);
+          idMap[key] = true;
         }
       }
       var settings = {
         from: opts.from,
         to: opts.to,
+        anchor: toEpoch(opts.anchor),
         channelIds: idMap,
-        limit: (typeof opts.limit === 'number' && opts.limit > 0) ? Math.floor(opts.limit) : 0,
-        lang: trimText(opts.lang).toLowerCase()
+        limit: (typeof opts.limit === 'number' && opts.limit > 0) ?
+          Math.max(1, Math.floor(opts.limit)) : 0,
+        perChannel: (typeof opts.perChannel === 'number' && opts.perChannel > 0) ?
+          Math.max(1, Math.floor(opts.perChannel)) : 0,
+        lang: primaryLang(opts.lang)
       };
-      result.channels = parseChannels(xmlText);
-      result.programmes = parseProgrammes(xmlText, settings);
+      var xml = xmlText.indexOf('<!--') < 0 ? xmlText : stripComments(xmlText);
+      result.channels = parseChannels(xml);
+      result.programmes = parseProgrammes(xml, settings);
     } catch (error) {
       return result;
     }
@@ -454,7 +640,8 @@
     if (!text) {
       return result;
     }
-    var lines = text.replace(/^\uFEFF/, '').split(/\r\n|\r|\n/);
+    /* trimText strips U+FEFF on every line, so the extra replace is redundant. */
+    var lines = text.split(/\r\n|\r|\n/);
     var seen = {};
     var index;
     var partIndex;
@@ -516,15 +703,19 @@
         }
       }
     }
-    var name = normalizeKey(source.name);
-    if (!name) {
-      return '';
-    }
-    for (index = 0; index < list.length; index++) {
-      var names = (list[index] && list[index].names) ? list[index].names : [];
-      for (inner = 0; inner < names.length; inner++) {
-        if (normalizeKey(names[inner]) === name) {
-          return list[index].id;
+    var candidates = [normalizeKey(source.name), normalizeKey(source.tvgName)];
+    var candidateIndex;
+    for (candidateIndex = 0; candidateIndex < candidates.length; candidateIndex++) {
+      var name = candidates[candidateIndex];
+      if (!name) {
+        continue;
+      }
+      for (index = 0; index < list.length; index++) {
+        var names = (list[index] && list[index].names) ? list[index].names : [];
+        for (inner = 0; inner < names.length; inner++) {
+          if (normalizeKey(names[inner]) === name) {
+            return list[index].id;
+          }
         }
       }
     }
@@ -548,8 +739,14 @@
       if (!item) {
         continue;
       }
+      /* Number(null) === 0: без этой проверки программа без start
+         притворяется передачей, начавшейся в эпохе. */
+      if (item.start === null || item.start === undefined || item.start === '') {
+        continue;
+      }
       start = Number(item.start);
-      stop = Number(item.stop);
+      stop = (item.stop === null || item.stop === undefined || item.stop === '') ?
+        NaN : Number(item.stop);
       if (!isFinite(start)) {
         continue;
       }

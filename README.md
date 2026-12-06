@@ -1,36 +1,57 @@
 # Potato IPTV — заготовка для LG OLED55E6V (webOS 3.0, прошивка 05.70.45)
 
-Рабочая, запускаемая заготовка IPTV-приложения: плеер, переключение каналов, меню качества,
-Wi-Fi-индикатор, мульт, настройка анимаций и полное управление с пульта LG — **уже работают**.
-FX, поиск и прочее оставлены точками расширения с понятными контрактами;
-EPG-парсер (XMLTV) уже есть — см. `js/epg.js` и `docs/PORTING.md`.
+Рабочее IPTV-приложение для webOS 3.0: плеер, переключение каналов, меню качества,
+Wi-Fi-индикатор, mute, настройка анимаций и полное управление с пульта LG.
+С версии 0.2.0 добавлены телепрограмма (EPG-сетка), поиск по каналам, избранное,
+напоминания, catch-up/архив по атрибутам M3U, загрузка XMLTV с кешем и «сейчас/далее»,
+а также клиент Xtream Codes. Всё — strict ES5, без библиотек, сеть только через
+`XMLHttpRequest`; см. `docs/PORTING.md`.
 
 ```
 appinfo.json           манифест webOS (type web, minVersion 3.0.0, com.orbit.iptv)
-index.html             4 экрана TV-0 / TV-1 / TV-2 / TV-3 одним слоем 1920x1080
-css/style.css          вся вёрстка и дизайн-язык (ES5-совместимый CSS, без переменных)
-js/channels.js         КОНФИГ КАНАЛОВ — единственное место, где добавляется канал
-js/app.js              ядро: плеер, фокус-машина, экраны, Wi-Fi, mute, анимации
+index.html             экраны TV-0 / TV-1 / TV-2 / TV-3 + оверлеи гида и поиска
+css/style.css          вёрстка и дизайн-язык (без CSS-переменных)
+css/guide.css          полноэкранная EPG-сетка
+js/channels.js         КОНФИГ КАНАЛОВ + ORBIT_EPG_URL / ORBIT_XTREAM
+js/app.js              ядро: плеер, фокус-машина, интеграция всех модулей
 js/luna.js             мост PalmServiceBridge (request/subscribe/launch)
 js/remote.js           карта кодов пульта LG -> имена действий
-js/playlist.js         парсер M3U + resolveStream/fallbackMp4 (с тестами)
-js/epg.js              XMLTV-парсер, url-tvg и «сейчас/далее» (с тестами)
-js/icons.js            иконочный набор (Lucide, ISC) как инлайн-SVG строки
-assets/logos/          реальные логотипы каналов; ntv.png уже есть
+js/playlist.js         парсер M3U: tvg-*, catchup-*, EXTVLCOPT, EXTGRP
+js/epg.js              XMLTV-парсер, url-tvg и «сейчас/далее»
+js/catchup.js          catch-up/архив: шаблоны URL, режимы провайдеров
+js/epglive.js          загрузка XMLTV по XHR, кеш localStorage, now/next
+js/guide.js            DOM-сетка телепрограммы (фокус, прокрутка, «сейчас»)
+js/xtream.js           клиент Xtream Codes: live, категории, short EPG, архив
+js/search.js           поиск по каналам (ES5, ранжирование); поиск передач в UI не подключён
+js/favorites.js        избранное в localStorage (схема с версией)
+js/reminders.js        напоминания о передачах (due/fired, без дублей)
+js/icons.js            иконочный набор (Lucide: ISC + MIT для Feather-иконок)
+assets/logos/          логотипы каналов (ntv.png; запись НТВ выключена)
 assets/mascot.svg      маскот (векторная реконструкция из макета)
-assets/mascot-preview.png  превью маскота (как он выглядит)
 assets/appicon/        icon-80 / icon-130 / icon-256 для webOS
-assets/playlists/      пример M3U со всеми реальными потоками
-assets/icons/          исходные SVG Lucide + SOURCE.txt (лицензия/источник)
-tests/playlist.test.js 73 проверки парсера M3U и резолвера
-tests/epg.test.js     96 проверок XMLTV + саботаж (12 мутаций)
-tests/dom.smoke.js   123 проверки живого DOM (jsdom): экраны, фокус, пульт
+assets/playlists/      образец M3U: демо/тестовые потоки и пример формата
+assets/icons/          исходные SVG Lucide + SOURCE.txt + LICENSE
+tests/playlist.test.js 149 проверок парсера M3U и резолвера
+tests/epg.test.js      153 проверки XMLTV
+tests/catchup.test.js 176 проверок построения архивных URL
+tests/epglive.test.js 187 проверок загрузки/кеша/применения EPG
+tests/guide.test.js   252 проверки модели и DOM-сетки
+tests/xtream.test.js  180 проверок Xtream Codes
+tests/search.test.js  170 проверок поиска
+tests/favorites.test.js 108 проверок избранного
+tests/reminders.test.js 120 проверок напоминаний
+tests/companion.test.js 307 проверок LAN-прокси
+tests/luna.test.js    72 проверки моста PalmServiceBridge
+tests/remote.test.js  43 проверки карты кодов пульта
+tests/dom.smoke.js    274 проверки живого DOM (jsdom): пульт + интеграция
 tools/build_ipk.py     сборка .ipk без ares-cli (ar + два tar.gz)
+tools/companion/       опциональный LAN-прокси (dev, в .ipk не входит)
 tools/make_appicons.py перегенерация иконок из mascot.svg
 dist/                  готовые .ipk
 _shots/                PNG-рендеры экранов (проверка дизайна, в пакет не входят)
 docs/PORTING.md        план портирования open-source IPTV и лицензионная модель
 LICENSE                MIT (проект), THIRD_PARTY_NOTICES.md — чужие лицензии
+licenses/Apache-2.0.txt  полный текст Apache-2.0 (переведённые модули lennylxx)
 ```
 
 ---
@@ -39,12 +60,17 @@ LICENSE                MIT (проект), THIRD_PARTY_NOTICES.md — чужие
 
 | Экран | Что делает |
 |---|---|
-| **TV-0 заставка** | Маскот + жирная надпись «IPTV», показывается 1.9 с при старте, любая клавиша пропускает |
-| **TV-2 плеер** | Видео на весь экран, HLS нативно, спиннер при загрузке/буферизации, пауза/плей, баннер канала (номер + название + «сейчас в эфире»), mp4-фолбэк, карточка «СИГНАЛ ПОТЕРЯН» с «ПОВТОРИТЬ» |
+| **TV-0 заставка** | Маскот + жирная надпись «POTATO IPTV», показывается 1.9 с при старте, любая клавиша пропускает |
+| **TV-2 плеер** | Видео на весь экран, HLS нативно, спиннер при загрузке/буферизации, пауза/плей, баннер канала (номер + название + передача из EPG), mp4-фолбэк, карточка «СИГНАЛ ПОТЕРЯН» с «ПОВТОРИТЬ» |
 | **TV-3 качество** | Стрелка ВВЕРХ, 480p/720p/1080p, галочка у текущего, выбор по OK, предпочтение в localStorage, бейдж качества в верхней строке |
-| **TV-1 каналы** | Стрелка ВНИЗ или кнопка «плейлист», карусель крупных карточек, OK переключает канал, обратно к плееру |
+| **TV-1 каналы** | Стрелка ВНИЗ или кнопка «плейлист», карусель крупных карточек, OK переключает канал, звёздочка избранного на карточке, обратно к плееру |
+| **Телепрограмма** | INFO или кнопка в панели: сетка 6 часов × 30 минут, стрелки двигают фокус, OK включает канал или архивную передачу, BACK закрывает |
+| **Поиск** | Красная кнопка или лупа в панели: ввод с системной клавиатуры webOS, результаты **по каналам** (`searchChannels`), DOWN/UP и OK. `searchProgrammes` в модуле есть, но UI его пока не вызывает |
+| **Избранное** | Зелёная кнопка в плеере, ★ в панели: фильтр «только избранное», список переживает перезапуск |
+| **Напоминания** | Зелёная кнопка в сетке: тост перед началом передачи, состояние в localStorage |
 
-Плюс: Wi-Fi индикатор (0–4 дуги / крестик, live через подписку), mute одним действием,
+Плюс: Wi-Fi индикатор (4 дуги при `navigator.onLine`, крестик при offline; без luna и
+подписок), mute одним действием,
 настройка «Анимации: вкл/выкл», три стиля фокуса (залитая плитка / кольцо на пилюле /
 кольцо на карточке) — и с пульта, и с мыши (`hover` = фокус, `click` = OK).
 
@@ -53,17 +79,17 @@ LICENSE                MIT (проект), THIRD_PARTY_NOTICES.md — чужие
 | Было | Стало |
 |---|---|
 | Интерфейс висел поверх видео постоянно | Шапка и нижняя панель **автоскрываются через 5 с** просмотра; любая клавиша или движение указателя возвращают их; на паузе и в ошибке не прячутся |
-| Шапка (Wi-Fi, mute, качество) была достижима только мышью | Стрелки ходят по всем зонам, включая шапку: `ВВЕРХ` из панели → шапка, второй `ВВЕРХ` → меню качества |
+| Шапка (Wi-Fi, mute, качество) была достижима только мышью | Стрелки ходят по всем зонам, включая шапку: в плеере `ВВЕРХ` из нижней панели → шапка, второй `ВВЕРХ` → меню качества |
 | Плитка приложения в лаунчере светлая | `iconColor: #000000` в `appinfo.json` (именно он, а не `bgColor`/`bgImage`: на webOS 3.0+ те игнорируются) |
 | Чёрный экран 7 с при запуске | `splashBackground: assets/splash.png` (1920×1080) — webOS показывает его сразу; поток грузится после заставки |
-| НТВ висел на спиннере | Поток берётся из media-плейлистов вариантов, master с группой `SUBTITLES` больше не используется; добавлен резервный CDN |
+| Master-плейлисты с `EXT-X-MEDIA:TYPE=SUBTITLES` вешали webOS 3.0 | demo2/demo3 играют прямые media-варианты без EXT-X-MEDIA; master x36xhzz не используется (в эмуляторе ошибка 3), у demo1 сразу media-плейлист. Подробности — в комментариях `js/channels.js` |
 
 ---
 
 ## 2. Сборка .ipk
 
 ```bash
-python tools/build_ipk.py            # -> dist/com.orbit.iptv_0.1.0_all.ipk
+python tools/build_ipk.py            # -> dist/com.orbit.iptv_0.2.0_all.ipk
 python tools/build_ipk.py --list     # показать состав пакета без сборки
 python tools/make_splash.py          # перерисовать assets/splash.png (экран загрузки)
 python tools/make_appicons.py        # перерисовать иконки из assets/mascot.svg
@@ -71,14 +97,16 @@ python tools/make_appicons.py        # перерисовать иконки и�
 
 Скрипт не требует `ares-cli` и не тянет зависимостей: собирает `ar`-архив
 (`debian-binary` + `control.tar.gz` + `data.tar.gz`), как это делает `ares-package`.
-Каталоги `m3u/`, `Icon Pack/`, `Rough design template/`, `tools/`, `tests/` в пакет **не**
-попадают (списки исключений — в начале скрипта).
+Каталоги `m3u/`, `Icon Pack/`, `Rough design template/`, `tools/`, `tests/`, `docs/`,
+`dist/`, `_shots/` в пакет **не** попадают (списки исключений — в начале скрипта).
+А `LICENSE`, `THIRD_PARTY_NOTICES.md`, `licenses/Apache-2.0.txt` и
+`assets/icons/LICENSE` в пакет входят: уведомления должны сопровождать бинарную копию.
 
 Проверить пакет не распаковывая:
 
 ```bash
-python tests/test_ipk.py               # 17 проверок: ar, control, раскладка, файлы из appinfo, состав, байты
-python tests/test_ipk.py --self-test   # + доказательство, что тест ловит плоскую раскладку
+python tests/test_ipk.py               # 23 проверки: ar, control, раскладка, файлы из appinfo, script/link из index.html, состав, байты
+python tests/test_ipk.py --self-test   # + 23 саботаж-мутации: тест обязан поймать каждую поломку
 python tests/test_ipk.py другой.ipk    # проверить произвольный файл
 ```
 
@@ -107,17 +135,19 @@ python tests/test_ipk.py другой.ipk    # проверить произво
 * Homebrew Channel **не** ставит произвольный `.ipk` «с флешки»: в его интерфейсе
   устанавливаются приложения из репозиториев. Свой пакет ставится через его luna-сервис
   (3.2) либо через `ares-install` (3.4).
-* Контрольные суммы нашего пакета (`dist/com.orbit.iptv_0.1.0_all.ipk`, 108 916 байт):
+* Контрольные суммы пакета, собранного из этого дерева
+  (`com.orbit.iptv_0.2.0_all.ipk`, 178 974 байт):
 
   ```text
-  md5    6e718d90410bba078f6c8be33ddfb73c
-  sha256 c5bb358b70cf46965d5c39295e0cb4c86bcf0b3f15c9a23c18879854b6c21de0
+  md5    d6a39ce5ed56ab0c307b939b9e07a970
+  sha256 f32d377c70f5607f1688b4e74b5c03cdf9d49749465c059c78b4368ac45b0c6e
   ```
 
   Сборка воспроизводима: одинаковые исходники дают байт-в-байт тот же `.ipk`
-  (mtime фиксирован, `SOURCE_DATE_EPOCH` переопределяет) — поэтому эти суммы не «плывут»
-  и их можно вставлять в `ipkHash`. Предыдущая сборка (71 722 байта, плоская раскладка
-  `data.tar.gz`) телевизором не ставилась — отсюда `Failed to install ... Timeout`.
+  (mtime фиксирован, `SOURCE_DATE_EPOCH` переопределяет) — две сборки в разные
+  каталоги дали одинаковый sha256. Поэтому суммы не «плывут» и их можно вставлять
+  в `ipkHash`. Числа относятся к текущему дереву; после правок в `js/`, `css/` или
+  `index.html` пересоберите пакет и пересчитайте их.
 
 ### 3.1 Сначала передайте файл на телевизор
 
@@ -128,7 +158,7 @@ python tests/test_ipk.py другой.ipk    # проверить произво
 ```bash
 cd dist
 python -m http.server 8000
-ipconfig            # или: ip -4 addr  ->  нужен IPv4 компьютера, например 192.168.1.50
+ipconfig            # нужен IPv4 компьютера, например 192.168.1.50
 ```
 
 Проверка с любого устройства в сети: `http://192.168.1.50:8000/` должен отдать список файлов.
@@ -136,8 +166,8 @@ ipconfig            # или: ip -4 addr  ->  нужен IPv4 компьютер
 **B. Скачать прямо на телевизоре** (по SSH/телнету из HBC):
 
 ```sh
-curl -k -o /tmp/orbit.ipk http://192.168.1.50:8000/com.orbit.iptv_0.1.0_all.ipk
-md5sum /tmp/orbit.ipk          # должно совпасть с 6e718d...
+curl -k -o /tmp/orbit.ipk http://192.168.1.50:8000/com.orbit.iptv_0.2.0_all.ipk
+md5sum /tmp/orbit.ipk          # должно совпасть с d6a39ce5... (см. 3.0)
 ```
 
 **C. USB-флешка (FAT32).** Точка монтирования на разных прошивках разная, не угадывайте:
@@ -151,7 +181,7 @@ find /media -name '*.ipk' 2>/dev/null
 **D. scp с компьютера** (если в HBC включён SSH и ваш ключ уже в `authorized_keys`):
 
 ```bash
-scp -P 22 dist/com.orbit.iptv_0.1.0_all.ipk root@192.168.1.60:/tmp/
+scp -P 22 dist/com.orbit.iptv_0.2.0_all.ipk root@192.168.1.60:/tmp/
 ```
 
 ### 3.2 Путь 1 — через Homebrew Channel (root, без Developer Mode)
@@ -160,22 +190,23 @@ scp -P 22 dist/com.orbit.iptv_0.1.0_all.ipk root@192.168.1.60:/tmp/
 Выполняем **на телевизоре** (ssh root@IP или telnet):
 
 ```sh
-luna-send -n 1 -f luna://org.webosbrew.hbchannel.service/install '{
-  "ipkUrl":"http://192.168.1.50:8000/com.orbit.iptv_0.1.0_all.ipk",
-  "ipkHash":"c5bb358b70cf46965d5c39295e0cb4c86bcf0b3f15c9a23c18879854b6c21de0",
+luna-send -i -f luna://org.webosbrew.hbchannel.service/install '{
+  "ipkUrl":"http://192.168.1.50:8000/com.orbit.iptv_0.2.0_all.ipk",
+  "ipkHash":"f32d377c70f5607f1688b4e74b5c03cdf9d49749465c059c78b4368ac45b0c6e",
   "subscribe":true
 }'
 ```
 
 `ipkUrl` здесь — **HTTP(S) URL**, а `ipkHash` — sha256 файла (HBC проверяет его после
-скачивания). `-f` оставляет подписку, поэтому видно `statusText`/`progress`, а финал —
-`"finished":true`. Дальше:
+скачивания). `-i` держит подписку и печатает все ответы, `-f` форматирует их как JSON;
+`-n 1` завершил бы luna-send после первого ответа, поэтому его здесь нет — иначе
+`statusText`/`progress` и финальное `"finished":true` не увидеть. Дальше:
 
 ```sh
 luna-send -n 1 luna://com.webos.applicationManager/launch '{"id":"com.orbit.iptv"}'
 ```
 
-Приложение должно появиться в списке приложений как **Orbit IPTV** с маскотом.
+Приложение должно появиться в списке приложений как **Potato IPTV** с маскотом.
 Если `luna-send` ругается на неизвестный метод — HBC старее версии с сервисом установки:
 обновите HBC (в нём самом: Homebrew Channel → Update).
 
@@ -183,7 +214,7 @@ luna-send -n 1 luna://com.webos.applicationManager/launch '{"id":"com.orbit.iptv
 
 ```sh
 # файл уже на телевизоре (3.1 B/C/D)
-luna-send -n 1 -f luna://com.webos.appInstallService/dev/install '{
+luna-send -i -f luna://com.webos.appInstallService/dev/install '{
   "id":"com.orbit.iptv",
   "ipkUrl":"/tmp/orbit.ipk",
   "subscribe":true
@@ -205,7 +236,7 @@ luna-send -n 1 luna://com.webos.service.devmode/setDevMode '{"value":"true"}'
 |---|---|
 | `-2 invalid ipkUrl` | путь неверный/файла нет — проверьте `ls -l` на телевизоре |
 | `errorText` про verify / signature | пакет не подписан → 3.2 или пересборка через `ares-package` (3.4) |
-| `Failed to install ... Timeout` | установщик отдал пакет `appinstalld`, но тот не отчитался об успехе и клиент (Dev Manager / HBC) упёрся в свой таймаут. На этой сборке причина была одна: `data.tar.gz` с плоской раскладкой (файлы в корне вместо `usr/palm/applications/com.orbit.iptv/`). Проверка — `python tests/test_ipk.py` |
+| `Failed to install ... Timeout` | установщик отдал пакет `appinstalld`, но тот не отчитался об успехе и клиент (Dev Manager / HBC) упёрся в свой таймаут. У прошлой сборки причина была одна: `data.tar.gz` с плоской раскладкой (файлы в корне вместо `usr/palm/applications/com.orbit.iptv/`). Проверка — `python tests/test_ipk.py` |
 | `returnValue:true` + `statusValue:30` | установка завершена успешно |
 
 Тот же пакет ставит и **webOS Dev Manager** (Windows/Android GUI, SSH к телевизору):
@@ -217,7 +248,7 @@ luna-send -n 1 luna://com.webos.service.devmode/setDevMode '{"value":"true"}'
 Удаление приложения, поставленного так:
 
 ```sh
-luna-send -n 1 -f luna://com.webos.appInstallService/dev/remove '{"id":"com.orbit.iptv","subscribe":true}'
+luna-send -i -f luna://com.webos.appInstallService/dev/remove '{"id":"com.orbit.iptv","subscribe":true}'
 ```
 
 ### 3.4 Путь 3 — ares-cli (запасной)
@@ -225,22 +256,39 @@ luna-send -n 1 -f luna://com.webos.appInstallService/dev/remove '{"id":"com.orbi
 ```bash
 npm install -g @webos-tools/cli
 
-# root-телевизор: по обычному SSH (порт 22, пользователь root, ключ)
-ssh-keygen -t rsa -b 2048
+# root-телевизор: обычный SSH (порт 22, пользователь root, ключ)
+ssh-keygen -t rsa -b 2048        # создаст ~/.ssh/id_rsa и ~/.ssh/id_rsa.pub
 # id_rsa.pub -> /home/root/.ssh/authorized_keys на телевизоре
-ares-setup-device -a webos -i username=root -i privatekey=/path/to/id_rsa -i host=192.168.1.60 -i port=22
+# ВАЖНО: privatekey — это ИМЯ файла в ~/.ssh, а не путь. CLI склеивает
+# path.join($HOME, '.ssh', value) (lib/base/novacom.js), поэтому ключ должен
+# лежать в ~/.ssh, а в опции указывается только имя:
+ares-setup-device -a webos -i username=root -i privatekey=id_rsa -i host=192.168.1.60 -i port=22
 
-# стоковый телевизор: Developer Mode app, порт 9922, пользователь prisoner, passphrase с экрана
-# ares-setup-device -a webos -i username=prisoner -i privatekey=/path/to/webos_rsa \
+# стоковый телевизор: Developer Mode app, порт 9922, пользователь prisoner,
+# passphrase с экрана. Ключ webos_rsa тоже кладём в ~/.ssh и передаём имя:
+# cp /path/to/webos_rsa ~/.ssh/webos_rsa
+# ares-setup-device -a webos -i username=prisoner -i privatekey=webos_rsa \
 #   -i passphrase=XXXXXX -i host=192.168.1.60 -i port=9922
 
-ares-install --device webos dist/com.orbit.iptv_0.1.0_all.ipk
+# root-телевизор: ставим через opkg (нужны root-права, devmode не нужен)
+ares-install --device webos --opkg dist/com.orbit.iptv_0.2.0_all.ipk
+# стоковый телевизор в devmode: без --opkg, через com.webos.appInstallService/dev/install
+# ares-install --device webos dist/com.orbit.iptv_0.2.0_all.ipk
+
 ares-launch  --device webos com.orbit.iptv
-ares-inspect --device webos com.orbit.iptv -w    # DevTools, если нужен отладчик
+ares-inspect --device webos -o com.orbit.iptv    # DevTools/инспектор
 ```
 
-Полезно: `ares-package . -o dist` пересоберёт `.ipk` своими руками и подпишет
-dev-сертификатом — этим лечится установка на стоковую прошивку без root.
+Полезно: `ares-package . -o dist` пересоберёт `.ipk` своими руками. По умолчанию
+пакет **не подписывается**: `ares-package` включает подпись только когда заданы
+оба флага — `--sign` (приватный ключ) и `--certificate` (сертификат):
+
+```bash
+ares-package --sign ~/.ssh/id_rsa --certificate ./cert.pem -o dist
+```
+
+Без этой пары флагов пакет остаётся неподписанным, и стоковая прошивка его
+отклонит; на root-телевизоре используйте путь 3.2 (HBC) или `--opkg`.
 
 ### 3.5 Проверка после установки
 
@@ -249,8 +297,9 @@ luna-send -n 1 luna://com.webos.applicationManager/launch '{"id":"com.orbit.iptv
 tail -f /var/log/messages | grep -i -E 'orbit|install'    # если что-то не так
 ```
 
-Ожидаемое поведение: заставка с маскотом ~2 с → плеер с каналом НТВ, в шапке бейдж
-`1080p`, иконка Wi-Fi и mute, снизу три иконки, фокус на паузе.
+Ожидаемое поведение: заставка с маскотом и надписью «POTATO IPTV» 1.9 с → плеер с
+первым каналом списка (DEMO BBB), в шапке бейдж качества, иконка Wi-Fi и mute, снизу
+три кнопки, фокус на паузе.
 
 ### 3.6 Удаление
 
@@ -264,23 +313,30 @@ tail -f /var/log/messages | grep -i -E 'orbit|install'    # если что-то
 | Кнопка | Код | Действие |
 |---|---|---|
 | ← → | 37 / 39 | перемещение фокуса внутри зоны |
-| ↑ | 38 | **меню качества** (из нижней панели) / вверх по зоне |
+| ↑ | 38 | вверх по зоне; в плеере: нижняя панель → шапка → **меню качества** |
 | ↓ | 40 | **панель каналов** (из нижней панели) / вниз по зоне |
 | OK (колесо) | 13 | выбор / переключение канала / подтверждение качества |
-| BACK | 461 (и 27 / 8) | закрыть меню качества → настройки → к плееру → к шапке → выход |
+| BACK | 461 (и 27 / 8) | закрыть гид/поиск → карточка ошибки → настройки → качество → из панели каналов к плееру → к шапке → выход |
 | PLAY / PAUSE | 415 / 19 (и 179, пробел) | пауза/плей |
 | CH+ / CH− | 33 / 34 | следующий / предыдущий канал |
 | MUTE | 449 | переключить звук |
-| INFO | 457 | всплывающая плашка «номер · название · качество» |
+| INFO | 457 | телепрограмма (EPG-сетка) |
+| КРАСНАЯ | 403 | поиск |
+| ЗЕЛЁНАЯ | 404 | избранное; в сетке — напоминание о передаче |
 | СИНЯЯ | 406 | настройки (анимации / качество) |
 
-Зоны фокуса: `header` (шапка плеера: бейдж качества, Wi-Fi, звук) → `player` (нижняя панель) →
-`quality` (лоток качества) → `channels` (карусель) → `panelbar` (шестерёнка) → `settings`.
+Зоны фокуса: `header` (шапка плеера: бейдж качества, mute; Wi-Fi — индикатор вне зоны) → `player` (нижняя панель) →
+`quality` (лоток качества) → `channels` (карусель) → `panelbar` (шестерёнка, ★, гид, поиск) →
+`settings`. У оверлеев свои зоны: `guide` (сетка) и `searchbar` / `searchinput` / `search`.
 Переходы описаны в `js/app.js → nav()`, там же одна точка правки, если захочется другая логика.
+Пока открыт гид или поиск, стрелки и OK обрабатываются ими — нижняя панель и качество
+в это время не перехватывают пульт. В поле поиска BACKSPACE и ←/→ остаются нативному
+редактору webOS, иначе запрос невозможно набрать; DOWN уходит в список результатов.
 
-Важное про достижимость: `ВВЕРХ` из нижней панели ведёт в шапку, второй `ВВЕРХ` из шапки
-открывает меню качества; горизонтальные шаги замыкаются по краям, так что любой элемент
-набирается за пару нажатий. Зоны собираются только из элементов **активного экрана**
+Важное про достижимость: в плеере `ВВЕРХ` из нижней панели ведёт в шапку, второй `ВВЕРХ`
+из шапки открывает меню качества; в панели каналов `ВВЕРХ` ведёт к карточкам, а из шапки
+панели — только вниз/по горизонтали. Горизонтальные шаги замыкаются по краям, так что
+любой элемент набирается за пару нажатий. Зоны собираются только из элементов **активного экрана**
 (`rebuildZones()` фильтрует по `#screen-*`), иначе фокус уходил на невидимые кнопки другого экрана.
 
 Мышь/Magic Remote работают параллельно: `mousemove` ставит фокус (только при реальном
@@ -314,17 +370,25 @@ tail -f /var/log/messages | grep -i -E 'orbit|install'    # если что-то
 `js/channels.js` лежит закомментированный шаблон, раскомментируйте и подставьте свои
 потоки. Логотип положите в `assets/logos/fx.png` (или `.svg` / `.jpg`).
 
-Соглашение по логотипам: `assets/logos/<id>.<ext>`, разрешение цепочкой
-`png → svg → jpg → текст названия`. Если картинка битая или её нет — карточка не ломается,
-показывает `name`. Контейнер использует `object-fit: contain`, ничего не растягивается.
+Соглашение по логотипам: `assets/logos/<id>.<ext>`, и поле `logo` должно указывать ровно
+на этот файл. Приложение **не перебирает расширения**: оно запрашивает только путь из
+`logo`; если картинка не загрузилась, `img` скрывается, а карточка показывает `name`
+текстом. Контейнер использует `object-fit: contain`, ничего не растягивается.
 
 ### 5.2 Свой плейлист M3U
 
-Парсер уже есть (`js/playlist.js`), покрыт 73 тестами:
+Парсер уже есть (`js/playlist.js`), покрыт 149 тестами:
 
 ```bash
 node tests/playlist.test.js ./js/playlist.js
 ```
+
+Разбираются `#EXTM3U`, `#EXTINF` (включая атрибуты в любом порядке),
+`url-tvg` / `x-tvg-url`, `tvg-id`, `tvg-name`, `tvg-logo`, `tvg-chno`,
+`tvg-rec`, `group-title`, `catchup`, `catchup-source`, `catchup-days`,
+`catchup-correction`, `timeshift`, `#EXTGRP` и `#EXTVLCOPT:http-user-agent`
+/ `http-referrer`. Неизвестные строки пропускаются, битые записи не роняют
+разбор.
 
 Подключить список:
 
@@ -352,16 +416,136 @@ var list = OrbitEpg.programmesFor(epg.programmes, id);
 var nowNext = OrbitEpg.nowNext(list, Date.now());         // { now, next }
 ```
 
-Проверки: `node tests/epg.test.js ./js/epg.js` — 96 проверок; саботаж:
-`node tests/epg.test.js ./js/epg.js --self-test` — 12 мутаций, каждая обязана
-уронить набор. Подключение к баннеру, кеш и сетка — в `docs/PORTING.md`, этапы 3–4.
+Проверки: `node tests/epg.test.js ./js/epg.js` — 153 проверки; саботаж:
+`node tests/epg.test.js ./js/epg.js --self-test` — 28 мутаций, каждая обязана
+уронить набор.
 
-### 5.4 Точки расширения, оставленные намеренно
+### 5.4 EPG в приложении: загрузка, кеш, сетка
 
-* **EPG** — `channel.epg.title` уже выводится в баннере; заменяйте на реальную программу.
-* **Поиск / избранное** — `js/icons.js` содержит `search` и `plus`; добавьте зону фокуса
-  по образцу `quality` и пункт в `js/app.js → act()`.
-* **Проводная сеть / скорость** — `OrbitLuna.subscribe` умеет слушать любой luna-сервис.
+Загрузчик — `js/epglive.js` (`window.OrbitEpgLive`), сетка — `js/guide.js`
+(`window.OrbitGuide`). Включается в `js/channels.js`:
+
+```js
+/* явный адрес важнее url-tvg из плейлиста */
+window.ORBIT_EPG_URL = 'https://provider.example/epg.xml';
+```
+
+Если `ORBIT_EPG_URL` пуст, адрес берётся из `url-tvg` / `x-tvg-url` шапки M3U.
+Что происходит дальше:
+
+* XHR c таймаутом 2 минуты (120 с); окно разбора — `now − 6 ч … now + 24 ч`, не больше
+  24 передач **на канал** (глобального лимита нет — он резал документ по
+  порядку и оставлял дальние каналы без программы), приоритет языка `ru`;
+* из `url-tvg` выбирается первый `.xml`; `.gz` берётся только если обычного
+  нет (XHR не распаковывает gzip — для `.gz` нужен LAN-прокси из 5.8);
+* отфильтрованное окно кладётся в `localStorage` (ключ с версией и TTL 1 ч,
+  до 20 000 передач; URL с логином/паролем Xtream в кеш не пишется),
+  поэтому после перезапуска «сейчас/далее» доступны сразу;
+* каждому каналу проставляется `epg.now` / `epg.next` / `epgId`; баннер и
+  строка поиска показывают текущую передачу;
+* раз в час — фоновое обновление. Если сеть недоступна, остаётся кеш.
+
+`XHR` не распаковывает `.xml.gz` (это файл, а не `Content-Encoding`) —
+давайте `.xml` либо адрес компаньона из 5.8.
+
+Сетка открывается по INFO или кнопкой в панели: 6 часов по 30 минут,
+`←/→` — время, `↑/↓` — канал (сетка сама прокручивается вслед за фокусом),
+OK — эфир или архив (если есть catch-up), `ЗЕЛЁНАЯ` — напоминание,
+BACK — закрыть. Публичный API для отладки:
+`OrbitApp.openGuide()`, `OrbitApp.epg()`, `OrbitApp.epgStatus()`.
+
+### 5.5 Catch-up / архив
+
+`js/catchup.js` (`window.OrbitCatchup`) строит архивный URL из атрибутов
+`#EXTINF`, которые сохраняет `js/playlist.js`:
+
+```m3u
+#EXTINF:-1 tvg-id="ntv" catchup="append" catchup-days="7"
+  catchup-source="?utc=${start}&utcend=${stop}",НТВ
+```
+
+Поддерживаются режимы `append`, `default`, `shift`, `archive`, `timeshift`,
+`vod` и семейство `flussonic` (`fs` = `flussonic-ts`). Переменные шаблона:
+`${start}` / `${utc}`, `${end}` / `${utcend}`, `${lutc}` / `${now}` /
+`${timestamp}`, `${duration}` (и `${duration:60}`), `${durmin}`, `${offset}`,
+`${start_iso}` / `${end_iso}` / `${now_iso}`, `{Y}{m}{d}{H}{M}{S}`,
+`{catchup-id}`, `{channel-id}`; директивы `{{shift:start:-5m}}` и
+`{{shift:end:+10m}}`. Выбор передачи — в сетке: OK на прошедшей программе
+включает архив, ошибка архива показывается отдельной карточкой и не
+сваливается на прямой эфир.
+
+Проверки: `node tests/catchup.test.js ./js/catchup.js` — 176; саботаж —
+59 мутаций (`--self-test`).
+
+### 5.6 Xtream Codes
+
+`js/xtream.js` (`window.OrbitXtream`) — клиент `player_api.php`, `xmltv.php`
+и архивных ссылок. Включается в `js/channels.js`:
+
+```js
+window.ORBIT_XTREAM = {
+  url: 'http://192.168.1.50:8080',
+  username: 'user',
+  password: 'pass'
+};
+```
+
+При старте каналы (`get_live_streams`) добавляются к списку из `js/channels.js`,
+а `get_live_categories` даёт им группы; `server_info` — сдвиг часового пояса для
+архива. Если `ORBIT_EPG_URL` не задан, адрес `xmltv.php` берётся из ответа панели
+и грузится общим EPG-загрузчиком; модуль также умеет `get_short_epg` и архивные
+ссылки для точечных запросов. Пароли не логируются.
+Проверки: `node tests/xtream.test.js ./js/xtream.js` — 180; саботаж —
+57 мутаций (`--self-test`).
+
+### 5.7 Поиск, избранное, напоминания
+
+* `js/search.js` — `searchChannels(channels, query)` и
+  `searchProgrammes(programmes, channels, query)`; нормализация регистра,
+  ранжирование по полям (название весомее группы и EPG), подсветка диапазонов.
+  Интерфейс — оверлей `#search-root`: красная кнопка или лупа в панели.
+  **UI вызывает только `searchChannels`**: результаты — по каналам, поиск
+  передач в интерфейс пока не подключён.
+* `js/favorites.js` — `orbit.favorites.v1` в `localStorage`; `★` в панели
+  включает фильтр «только избранное», зелёная кнопка в плеере добавляет/убирает
+  текущий канал, на карточке появляется звезда.
+* `js/reminders.js` — `orbit.reminders.v1`; напоминание ставится зелёной
+  кнопкой в сетке, проверка раз в 30 с, тост и отметка `fired` без повторов.
+
+Проверки: search 170, favorites 108, reminders 120 (все с `--self-test`:
+37, 26 и 30 мутаций соответственно).
+
+### 5.8 Компаньон-прокси (опционально, вне `.ipk`)
+
+`tools/companion/` — маленький Node-сервер только на встроенных модулях:
+снимает CORS, распаковывает gzip/`.xml.gz`, ограничивает размер и таймаут,
+кеширует ответы. На телевизоре не нужен и в пакет не входит.
+
+```bash
+node tools/companion/server.js --port 4567 --allow-hosts iptvx.one
+```
+
+```js
+window.ORBIT_EPG_URL = 'http://192.168.1.10:4567/proxy?url=' +
+  encodeURIComponent('https://iptvx.one/epg/epg.xml.gz');
+```
+
+Подробности, флаги и ограничения (нет digest-auth, нет авторизации самого
+прокси) — в `tools/companion/README.md`. Не выставляйте его в интернет;
+пустой `--allow-hosts` превращает прокси в SSRF-релей.
+
+### 5.9 Точки расширения, оставленные намеренно
+
+* **VOD/сериалы** — Xtream-клиент умеет только live:
+  `get_live_categories` / `get_live_streams`; VOD-категорий и потоков в нём
+  нет, экраны фильмов/серий не делались.
+* **Запись/DVR** — нет; напоминания только показывают тост.
+* **Ввод URL плейлиста с пульта** — список подключается кодом или конфигом;
+  экранной клавиатуры для URL нет (в поиске системная клавиатура уже работает).
+* **Проводная сеть / уровень сигнала** — сейчас индикатор берёт только
+  `navigator.onLine` (4 дуги / крестик). `OrbitLuna.subscribe` — точка
+  расширения: через него можно подписаться на luna-сервис сети, если
+  понадобятся SSID или уровень сигнала.
 * **Настройки качества/анимаций** — лоток `#settings-tray` уже открывается шестерёнкой и
   синей кнопкой; новые строки добавляются одним `<button data-setting="...">`.
 * **Мультиязычность** — все строки интерфейса лежат в HTML и в `app.js` (toast-сообщения).
@@ -382,33 +566,48 @@ var nowNext = OrbitEpg.nowNext(list, Date.now());         // { now, next }
 | Пункты качества | текст `38px`, пилюля `88px` |
 | Карточка канала | `300px` (внутри `272px`) + кольцо фокуса `7px` с отступом `7px` |
 
-Никаких градиентов, теней, blur и CSS-переменных. Анимации — только `transform`/`opacity`,
-`140–200 мс`; исключение — бесконечное вращение спиннера (`1.15s linear infinite`), оно
-не отключается тумблером «Анимации», потому что это индикатор загрузки, а не декор.
+Никаких градиентов, теней, blur и CSS-переменных. Появление/исчезновение экранов и
+накладок — `opacity` + `visibility` за 160/180 мс, сдвиг карусели — `transform` 200 мс;
+переключение фокуса меняет `background-color`/`border-color` за 140 мс (это обратная
+связь, а не анимация входа). Тумблер «Анимации» выключает все переходы и анимации,
+кроме бесконечного вращения спиннера (`1.15s linear infinite`) — это индикатор
+загрузки, а не декор.
 
 ---
 
 ## 7. Потоки по умолчанию
 
-| Канал | 1080p | 720p | 480p | резерв | mp4 |
-|---|---|---|---|---|---|
-| **НТВ** | `cdn2.ntv.ru/ntv0_hd/tracks-v1a1/mono.m3u8` | `.../tracks-v2a1/mono.m3u8` | `.../tracks-v4a1/mono.m3u8` | `cdn.ntv.ru/ntv0_foreign/tracks-v1a1/mono.m3u8` (https) | нет |
-| DEMO BBB | `test-streams.mux.dev/x36xhzz` | тот же | тот же | — | `media.w3.org/.../sintel/trailer.mp4` |
-| DEMO BIPBOP | Apple bipbop adv | тот же | тот же | — | `mdn .../flower.mp4` |
-| DEMO TOS | `test-streams.mux.dev/tos_ismc` | тот же | тот же | — | `test-videos.co.uk/.../1MB.mp4` |
+В списке сейчас **шесть** каналов: три демо и три диагностических. НТВ в
+поставку не входит (см. ниже).
 
-Про НТВ важное: адрес `http://cdn2.ntv.ru/ntv0_hd/playlist.m3u8` — это **master**-плейлист
-с `#EXT-X-STREAM-INF` и группой `#EXT-X-MEDIA:TYPE=SUBTITLES`. Стеку HLS на webOS 3.0
-такого хватало, чтобы не начать воспроизведение (канал висел на спиннере). Поэтому в
-конфиге — сразу media-плейлисты вариантов, без master и без субтитровой группы; бонусом
-480/720/1080 стали тремя РАЗНЫМИ URL, то есть переключение качества реально меняет поток.
-Если основной CDN не ответил, `js/app.js → fallbackFor()` пробует `alt`, затем mp4, затем
-показывает «СИГНАЛ ПОТЕРЯН». Все манифесты НТВ — по **https** (тот же ответ, что и по http,
-но без открытого канала); сторож первого кадра — 25 с, потому что у зарубежного CDN
-цель сегмента 21 с и 15-секундный порог давал ложный «сигнал потерян».
+| Канал | Качество в `streams` | Поток | mp4-фолбэк |
+|---|---|---|---|
+| DEMO BBB (`demo1`) | 720 | `test-streams.mux.dev/x36xhzz/url_0/...m3u8` (media) | MDN `flower.mp4` |
+| DEMO BIPBOP (`demo2`) | 720 | Apple `bipbop_4x3/gear4` (TS, без EXT-X-MEDIA) | MDN `flower.mp4` |
+| DEMO TOS (`demo3`) | 720 | Unified Streaming ToS (TS, без EXT-X-MEDIA) | test-videos 1MB |
+| ТЕСТ 1 master (`test1`, №91) | 1080 | `test-streams.mux.dev/x36xhzz/x36xhzz.m3u8` (master; в эмуляторе ошибка 3) | — |
+| ТЕСТ 2 media (`test2`, №92) | 720 | `test-streams.mux.dev/x36xhzz/url_0/...m3u8` (media; играет) | — |
+| ТЕСТ 3 живой HLS (`test3`, №93) | 720 | `demo.unified-streaming.com/k8s/live/...` (master; в эмуляторе ошибка 4) | — |
 
-У демо-каналов все три качества — один и тот же URL: при выборе другого качества приложение
-честно пишет «У канала один поток», а не делает вид, что переключило.
+У демо-каналов по одному потоку 720p: 480/1080 в меню честно помечаются
+недоступными, а выбор другого качества пишет «У канала один поток», а не
+делает вид, что переключило. Сторож первого кадра — 45 с (у зарубежных CDN
+цель сегмента 21 с, нативному HLS нужно набрать буфер из нескольких сегментов).
+
+### Почему НТВ выключен
+
+Запись `ntv` в `js/channels.js` закомментирована: медиаэлемент webOS 3.0 не
+может напрямую забрать поток с `cdn.ntv.ru`. Проверено 2026-12-07: все пять
+адресов из комментария в `js/channels.js` отвечают 200 (206 с `Range`) тому же
+профилю, что шлёт медиаэлемент, а XHR из страницы приложения получает 200 и
+читает тело. Но `<video>` по-прежнему стоит на `loadstart`: `readyState 0`,
+`networkState 2`, `error` нет — точно так же выглядит и плейлист, отдающий 404,
+то есть stall скрывает любую ошибку загрузки. Gzip, TLS и `Referer` исключены;
+ломается собственный fetch медиаэлемента. Байтовый relay (`tools/companion`,
+отдаёт телевизору плейлист и сегменты) проверен: канал играет, `readyState 4`,
+буфер 60 с. Поэтому НТВ остаётся выключенным, а возвращать его нужно через
+LAN-relay, а не прокси с `Referer`. Подробный замер — в комментарии в начале
+`js/channels.js`; `assets/logos/ntv.png` оставлен на будущее.
 
 Демо-каналы нужны, чтобы карусель и меню качества были проверяемы сразу после установки.
 Логотипов у них нет намеренно: это штажная проверка текстового фолбэка карточки.
@@ -419,46 +618,87 @@ var nowNext = OrbitEpg.nowNext(list, Date.now());         // { now, next }
 ## 8. Как проверить, что ничего не сломалось
 
 ```bash
-# 1) парсер плейлистов и резолвер качества — 73 проверки, без зависимостей
-node tests/playlist.test.js ./js/playlist.js
-
-# 2) XMLTV, url-tvg и «сейчас/далее» — 96 проверок; --self-test прогоняет
-#    12 саботаж-мутаций и требует, чтобы каждая уронила хотя бы одну проверку
-node tests/epg.test.js ./js/epg.js
+# 1) модульные наборы: baseline + саботаж.
+#    --self-test прогоняет мутации и требует, чтобы каждая уронила набор.
+node tests/playlist.test.js ./js/playlist.js --self-test
 node tests/epg.test.js ./js/epg.js --self-test
+node tests/catchup.test.js ./js/catchup.js --self-test
+node tests/epglive.test.js ./js/epglive.js ./js/epg.js --self-test
+node tests/guide.test.js ./js/guide.js --self-test
+node tests/xtream.test.js ./js/xtream.js --self-test
+node tests/search.test.js ./js/search.js --self-test
+node tests/favorites.test.js ./js/favorites.js --self-test
+node tests/reminders.test.js ./js/reminders.js --self-test
+node tests/companion.test.js --self-test
+node tests/luna.test.js ./js/luna.js --self-test
+node tests/remote.test.js ./js/remote.js --self-test
 
-# 3) живой DOM: экраны, зоны фокуса, пульт, меню качества, mute,
-#    анимации, «Сигнал потерян», автоскрытие интерфейса и достижимость
-#    каждой кнопки стрелками — 123 проверки
-npm install --prefix %TEMP%\orbit-domtest jsdom
-node tests/dom.smoke.js %TEMP%\orbit-domtest\node_modules\jsdom
+# 2) живой DOM: экраны, зоны фокуса, пульт, меню качества, mute,
+#    анимации, «Сигнал потерян», автоскрытие, достижимость кнопок,
+#    EPG → баннер, гид, поиск, избранное, напоминания, архив.
+#    В PowerShell (в bash %TEMP% не раскрывается):
+```
 
-# 4) пакет собирается и содержит всё нужное (ar, control, раскладка, состав)
-python tools/build_ipk.py
-python tests/test_ipk.py --self-test
+```powershell
+npm install --prefix "$env:TEMP\orbit-domtest" jsdom
+node tests/dom.smoke.js "$env:TEMP\orbit-domtest\node_modules\jsdom" --self-test
+```
+
+```bash
+# 3) пакет собирается в temp-каталог и проверяется (ar, control, раскладка, состав)
+python tools/build_ipk.py --out "$TEMP/iptv-docs-build"
+python -I tests/test_ipk.py "$TEMP/iptv-docs-build/com.orbit.iptv_0.2.0_all.ipk" --self-test
 python tools/build_ipk.py --list
 ```
 
-Оба теста проверены на «саботаж»: при поломке логики (например, галочка качества
+Все наборы проверены на «саботаж»: при поломке логики (например, галочка качества
 перестаёт обновляться) они падают — значит они действительно что-то проверяют.
+Замеры на этом дереве:
 
-`_shots/` — реальные рендеры четырёх экранов (Chrome headless, 1920×1080), снятые с
-этой версии кода: удобно сравнить с макетом, не включая телевизор. В `.ipk` не попадают.
+| Набор | Проверок | Саботаж-мутаций |
+|---|---:|---:|
+| playlist | 149 | 36 |
+| epg | 153 | 28 |
+| catchup | 176 | 59 |
+| epglive | 187 | 37 |
+| guide | 252 | 41 |
+| xtream | 180 | 57 |
+| search | 170 | 37 |
+| favorites | 108 | 26 |
+| reminders | 120 | 30 |
+| companion | 307 | 29 |
+| luna | 72 | 9 |
+| remote | 43 | 7 |
+| **модульные, всего** | **1917** | **396** |
+| DOM (jsdom) | 274 | 11 |
+| **JS, всего** | **2191** | **407** |
+| пакет (`test_ipk.py`) | 23 | 23 |
+
+`_shots/` — рендеры четырёх экранов (Chrome headless, 1920×1080) от 2026-11-26;
+они старше текущих `app.js`/`style.css`, поэтому используйте их как референс
+компоновки, а не как снимок текущего UI. В `.ipk` не попадают.
 
 ## 9. Ограничения платформы и кода
 
-* Только ES5: `var`, обычные `function`. Ни `let/const`, ни стрелок, ни шаблонных строк,
-  ни `Promise`/`fetch`, ни `class`. Проверено сканером по всем `js/*.js`.
+* Только ES5: `var`, обычные `function`. Статический скан всех `js/*.js` не находит
+  ни `let/const`, ни стрелок, ни шаблонных строк, ни `Promise`/`fetch`, ни `class`.
 * Никаких библиотек: HLS играет нативный `<video>` webOS 3.0.
-* Сеть запрашивается только через `XMLHttpRequest` (`js/playlist.js` + `loadPlaylistFromUrl`).
+* Сеть запрашивается только через `XMLHttpRequest`: `js/app.js`
+  (`loadPlaylistFromUrl`), `js/epglive.js` (XMLTV) и `js/xtream.js`
+  (`player_api.php`). `js/playlist.js` — чистый парсер, XHR в нём нет.
 * В обычном браузере приложение тоже открывается (`index.html` двойным кликом), Wi-Fi
-  индикатор переходит на `navigator.onLine`, кнопка сети показывает плашку вместо
-  системных настроек — это ожидаемый graceful fallback.
+  индикатор работает от `navigator.onLine`. Кнопка сети — это `span` с `role="img"`
+  (индикатор, не кнопка): она не входит в зону фокуса, и OK по ней ничего не делает;
+  системные настройки сети приложение не открывает.
 * `disableBackHistoryAPI: true` — кнопка BACK приходит в приложение, поэтому выход
-  реализован явно (`close` через `applicationManager`).
-* Иконки — Lucide (ISC), пути скачаны, не нарисованы; `wifi4` — равномерно
-  отмасштабированный x1.12 реальный трёхдуговой веер Lucide (в `js/app.js` дуги
-  собираются своей лестницей 0–4, чтобы уровень не «прыгал» между иконками).
+  реализован явно: `window.close()`, затем `webOS.platformBack()`, иначе тост
+  «Выход: закройте приложение кнопкой Home». `applicationManager/close` не
+  используется — он не документирован в публичном API.
+* Иконки — Lucide (ISC; для иконок, производных от Feather, — MIT), пути
+  скачаны, не нарисованы; тексты обеих лицензий — в `assets/icons/LICENSE`.
+  `wifi4` — равномерно отмасштабированный x1.12 реальный трёхдуговой веер Lucide
+  (в `js/app.js` дуги собираются своей лестницей 0–4, чтобы уровень не «прыгал»
+  между иконками).
 * Маскот собран как **векторная реконструкция**: в `Rough design template/Untitled.pdf` он лежит
   растром (JPEG + маска), поэтому с него снят контур по пикселям и собран в SVG
   (`assets/mascot.svg`): совпадение с источником IoU ≈ 0.93, единый штрих, 2 глаза-диска,
@@ -468,14 +708,29 @@ python tools/build_ipk.py --list
 
 ## 10. Известные ограничения заготовки
 
-1. Нет EPG-сетки и архива: XMLTV-парсер и «сейчас/далее» уже есть
-   (`js/epg.js`), но к приложению они ещё не подключены — баннер показывает
-   только статичный `epg.title`.
-2. Нет ввода URL плейлиста с пульта (экранной клавиатуры): список подключается кодом или
-   конфигом, как описано в 5.2.
-3. Карусель не имеет «страничного» прыжка — только по одной карточке (для 4–20 каналов
-   этого достаточно; при больших списках добавьте шаг в `nav()`).
-4. `channels.js` — обычный массив, а не `channels.json`; при желании вынести в JSON
+1. Нет VOD/сериалов и DVR: Xtream-клиент умеет только live + short EPG + архив;
+   записи передач не делаются, напоминания показывают тост.
+2. Нет ввода URL плейлиста с пульта (экранной клавиатуры для URL): список
+   подключается кодом или конфигом, как описано в 5.2. В поиске системная
+   клавиатура webOS уже используется.
+3. Карусель не имеет «страничного» прыжка — только по одной карточке (для текущих
+   6 каналов этого достаточно; при больших списках добавьте шаг в `nav()`).
+4. EPG ограничен окном `−6 ч … +24 ч` и 24 передачами на канал: это осознанный
+   компромисс по памяти Chromium 38. Глобального лимита нет, поэтому программа
+   есть у всех каналов плейлиста, а не только у первых в XMLTV. В кеш пишется
+   не больше 20 000 передач; полная неделя в `localStorage` не влезет.
+   Сдвиг часового пояса панели Xtream берётся из `server_info` (`time_now` минус
+   `timestamp`) и передаётся в timeshift-URL архива.
+5. `.xml.gz` напрямую не читается (XHR не распаковывает тело файла) — нужен
+   `.xml` или компаньон-прокси из 5.8. Компаньон не поддерживает digest-auth.
+6. `channels.js` — обычный массив, а не `channels.json`; при желании вынести в JSON
    достаточно заменить `initChannels()` на XHR + `OrbitPlaylist.parseM3U`-подобный разбор.
-5. Переключение качества перезагружает поток и пытается вернуть позицию (`currentTime`),
+7. Переключение качества перезагружает поток и пытается вернуть позицию (`currentTime`),
    но live-поток seek обычно игнорирует — это нормально для прямого эфира.
+8. Гид виртуализирован: в DOM живут только видимые ряды плюс два запаса,
+   программы индексируются по каналу один раз. Ориентир с desktop-jsdom
+   (замер при разработке): 3000 каналов × 90 000 передач — построение модели
+   68 мс, показ 83 мс, 13 рядов / 156 ячеек в DOM вместо 36 000. Карусель по-прежнему создаёт
+   карточку на каждый канал (это дёшево), но логотипы грузятся только в окне
+   вокруг фокуса, а не все 3000 сразу. Для очень больших провайдеров всё равно
+   лучше ограничить live-список.

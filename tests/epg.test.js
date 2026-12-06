@@ -138,6 +138,121 @@ var WS_XML = [
 
 var ENTITY_TITLE = 'НП&<>' + '"' + "'" + '&nbsp;';
 
+function pad4(value) {
+  var text = String(value);
+  while (text.length < 4) { text = '0' + text; }
+  return text;
+}
+
+function xmltvStamp(ms) {
+  var date = new Date(ms);
+  return pad4(date.getUTCFullYear()) + pad(date.getUTCMonth() + 1) + pad(date.getUTCDate()) +
+    pad(date.getUTCHours()) + pad(date.getUTCMinutes()) + pad(date.getUTCSeconds()) + ' +0000';
+}
+
+/* 15-минутная сетка вокруг CAP_ANCHOR: 24 программы в 6-часовом look-back
+   (i = -24..-1) и 48 впереди (i = 0..47); окно — ровно [-6ч, +24ч). */
+var CAP_ANCHOR = Date.UTC(2026, 10, 29, 12, 0, 0);
+var CAP_SLOT = 15 * 60 * 1000;
+var CAP_XML = (function () {
+  var lines = ['<tv><channel id="cap"><display-name>CAP</display-name></channel>'];
+  var i;
+  for (i = -24; i < 48; i++) {
+    lines.push('<programme channel="cap" start="' + xmltvStamp(CAP_ANCHOR + i * CAP_SLOT) +
+      '" stop="' + xmltvStamp(CAP_ANCHOR + (i + 1) * CAP_SLOT) + '">' +
+      '<title>P' + i + '</title></programme>');
+  }
+  lines.push('</tv>');
+  return lines.join('');
+}());
+
+/* Документ не по времени: «Later» идёт раньше «OnAir», который в эфире. */
+var AIRING_XML = [
+  '<tv><channel id="a"><display-name>A</display-name></channel>',
+  '<programme channel="a" start="' + xmltvStamp(CAP_ANCHOR + 3600000) +
+    '" stop="' + xmltvStamp(CAP_ANCHOR + 7200000) + '"><title>Later</title></programme>',
+  '<programme channel="a" start="' + xmltvStamp(CAP_ANCHOR - 3600000) +
+    '" stop="' + xmltvStamp(CAP_ANCHOR + 1800000) + '"><title>OnAir</title></programme>',
+  '</tv>'
+].join('');
+
+var LANG_XML = [
+  '<tv><programme channel="l" start="20261129120000 +0000" stop="20261129130000 +0000">',
+  '<title lang="en">English</title>',
+  '<title lang="ru-RU">Русский</title>',
+  '</programme></tv>'
+].join('');
+
+var XML_LANG_XML = [
+  '<tv><programme channel="l" start="20261129120000 +0000" stop="20261129130000 +0000">',
+  '<title lang="en">English</title>',
+  '<title xml:lang="ru">XML-язык</title>',
+  '</programme></tv>'
+].join('');
+
+var SELF_CLOSING_XML = [
+  '<tv><channel id="s"/>',
+  '<programme channel="s" start="20261129120000 +0000" stop="20261129130000 +0000">',
+  '<title/><desc>D</desc><title>Real</title><icon src="https://self.example/i.png"/>',
+  '</programme></tv>'
+].join('');
+
+var COMMENT_XML = [
+  '<tv>',
+  '<channel id="c"><display-name>C</display-name></channel>',
+  '<!-- <programme channel="c" start="20261129100000 +0000" stop="20261129110000 +0000">',
+  '<title>Commented</title></programme> -->',
+  '<programme channel="c" start="20261129120000 +0000" stop="20261129130000 +0000">',
+  '<title>A</title></programme>',
+  '</tv>'
+].join('');
+
+var COMMENT_CDATA_XML = [
+  '<tv><programme channel="c" start="20261129120000 +0000" stop="20261129130000 +0000">',
+  '<title><![CDATA[a <!-- b --> c]]></title></programme></tv>'
+].join('');
+
+var MIXED_CDATA_XML = [
+  '<tv><programme channel="c" start="20261129120000 +0000" stop="20261129130000 +0000">',
+  '<title>Foo <![CDATA[Bar <b>&amp;</b>]]> Baz</title></programme></tv>'
+].join('');
+
+var QUOTE_GT_XML = [
+  '<tv><channel id="q"><display-name>Q</display-name></channel>',
+  "<programme channel='a>b' start='20261129120000 +0000' stop='20261129130000 +0000'>",
+  '<title lang="x>y">GT</title></programme></tv>'
+].join('');
+
+var RATING_ICON_XML = [
+  '<tv><programme channel="i" start="20261129120000 +0000" stop="20261129130000 +0000">',
+  '<title>R</title>',
+  '<rating system="MPAA"><value>PG</value><icon src="https://star.example/s.png"/></rating>',
+  '</programme></tv>'
+].join('');
+
+var DIRECT_ICON_AFTER_RATING_XML = [
+  '<tv><programme channel="i" start="20261129120000 +0000" stop="20261129130000 +0000">',
+  '<title>R</title>',
+  '<rating><icon src="https://star.example/s.png"/><value>PG</value></rating>',
+  '<icon src="https://direct.example/i.png"/>',
+  '</programme></tv>'
+].join('');
+
+var PROTO_XML = [
+  '<tv><channel id="__proto__"><display-name>P</display-name></channel>',
+  '<programme channel="__proto__" start="20261129120000 +0000" stop="20261129130000 +0000">',
+  '<title>Proto</title></programme></tv>'
+].join('');
+
+var ZERO_XML = [
+  '<tv><channel id="z"><display-name>Z</display-name></channel>',
+  '<programme channel="z" start="20261129090000 +0000" stop="20261129090000 +0000">',
+  '<title>Zero</title></programme>',
+  '<programme channel="z" start="20261129080000 +0000" stop="20261129080000 +0000">',
+  '<title>Before</title></programme>',
+  '</tv>'
+].join('');
+
 /* ---------------------------------------------------------------------------
  * Набор проверок. Возвращает счётчики; печать — только в обычном режиме.
  * ------------------------------------------------------------------------ */
@@ -219,6 +334,29 @@ function runSuite(epg) {
     [epg.parseXmltvDate(''), epg.parseXmltvDate(null), epg.parseXmltvDate(undefined), epg.parseXmltvDate('abc')],
     [null, null, null, null]);
 
+  /* xmltv.dtd разрешает усечённые даты: недостающие поля — 1/0. */
+  same('partial date YYYY', epg.parseXmltvDate('2026'), Date.UTC(2026, 0, 1, 0, 0, 0));
+  same('partial date YYYYMM', epg.parseXmltvDate('202611'), Date.UTC(2026, 10, 1, 0, 0, 0));
+  same('partial date YYYYMMDD', epg.parseXmltvDate('20261129'), Date.UTC(2026, 10, 29, 0, 0, 0));
+  same('partial date YYYYMMDDhh', epg.parseXmltvDate('2026112912'),
+    Date.UTC(2026, 10, 29, 12, 0, 0));
+  same('partial date YYYYMMDDhhmm', epg.parseXmltvDate('202611291230'),
+    Date.UTC(2026, 10, 29, 12, 30, 0));
+  same('partial date with zone', epg.parseXmltvDate('20261129 +0300'),
+    Date.UTC(2026, 10, 28, 21, 0, 0));
+  same('invalid partial month -> null', epg.parseXmltvDate('202613'), null);
+  same('partial 30 february -> null', epg.parseXmltvDate('20260230'), null);
+
+  /* Date.UTC отображает годы 0-99 в 1900-1999 — год должен остаться своим. */
+  var earlyYear = new Date(epg.parseXmltvDate('00010101000000 +0000'));
+  same('year 1 is not shifted to 1901',
+    [earlyYear.getUTCFullYear(), earlyYear.getUTCMonth(), earlyYear.getUTCDate()], [1, 0, 1]);
+  var earlyZone = new Date(epg.parseXmltvDate('00010101003000 +0300'));
+  same('year fix applies before the zone offset',
+    [earlyZone.getUTCFullYear(), earlyZone.getUTCMonth(), earlyZone.getUTCDate(),
+      earlyZone.getUTCHours(), earlyZone.getUTCMinutes()], [0, 11, 31, 21, 30]);
+  same('year 0000 -> null', epg.parseXmltvDate('00000101000000 +0000'), null);
+
   /* --- 3. parseXmltv: каналы и программы --------------------------------- */
   var parsed = epg.parseXmltv(XMLTV);
   same('xmltv channels count', parsed.channels.length, 2);
@@ -239,6 +377,16 @@ function runSuite(epg) {
   same('programme prefers ru title', ru.programmes[0].title, 'Утренние новости & погода');
   var en = epg.parseXmltv(XMLTV, { lang: 'en' });
   same('programme lang=en keeps English title', en.programmes[0].title, 'Morning News');
+
+  /* Язык сравнивается по основному подтегу: 'ru' == 'ru-RU' == 'ru_RU'. */
+  same('lang matches region subtag',
+    epg.parseXmltv(LANG_XML, { lang: 'ru' }).programmes[0].title, 'Русский');
+  same('requested region subtag matches plain lang',
+    epg.parseXmltv(LANG_XML, { lang: 'ru-RU' }).programmes[0].title, 'Русский');
+  same('requested underscore region matches',
+    epg.parseXmltv(LANG_XML, { lang: 'ru_RU' }).programmes[0].title, 'Русский');
+  same('xml:lang attribute accepted',
+    epg.parseXmltv(XML_LANG_XML, { lang: 'ru' }).programmes[0].title, 'XML-язык');
 
   var p3 = parsed.programmes[2];
   same('attributes in any order: fx start', p3.start, P3_START);
@@ -267,6 +415,83 @@ function runSuite(epg) {
   var limited = epg.parseXmltv(XMLTV, { limit: 2 });
   same('limit caps programmes', limited.programmes.length, 2);
 
+  /* perChannel — ограничение на канал: глобальный limit режет документ
+     по порядку и оставляет дальние каналы без телепрограммы вовсе. */
+  var perChannel = epg.parseXmltv(XMLTV, { perChannel: 1 });
+  same('perChannel caps each channel', perChannel.programmes.length, 2);
+  same('perChannel keeps the second channel', perChannel.programmes[1].channel, 'fx');
+  var perBoth = epg.parseXmltv(XMLTV, { limit: 3, perChannel: 1 });
+  same('perChannel works together with limit', perBoth.programmes.length, 2);
+  same('perBoth keeps ntv P1',
+    [perBoth.programmes[0].channel, perBoth.programmes[0].start], ['ntv', P1_START]);
+  same('perBoth keeps fx P3',
+    [perBoth.programmes[1].channel, perBoth.programmes[1].start], ['fx', P3_START]);
+  var limitBinds = epg.parseXmltv(XMLTV, { limit: 1, perChannel: 1 });
+  same('limit still binds globally with perChannel', limitBinds.programmes.length, 1);
+  same('limit keeps document order with perChannel', limitBinds.programmes[0].channel, 'ntv');
+
+  /* perChannel применяется внутри окна, а не к документу. */
+  var windowCap = epg.parseXmltv(XMLTV, { from: P2_START, perChannel: 1 });
+  same('window + perChannel keeps one per channel', windowCap.programmes.length, 2);
+  same('window + perChannel picks first in window',
+    [windowCap.programmes[0].title, windowCap.programmes[1].title],
+    ['Дневник', 'Сериал &amp; кино']);
+
+  /* anchor: 6-часовой look-back не должен съедать бюджет now/next. */
+  var capAll = epg.parseXmltv(CAP_XML, {
+    from: CAP_ANCHOR - 21600000, to: CAP_ANCHOR + 86400000,
+    perChannel: 24, anchor: CAP_ANCHOR
+  });
+  var capPast = 0;
+  var capFuture = 0;
+  var capFirstFuture = null;
+  for (index = 0; index < capAll.programmes.length; index++) {
+    if (capAll.programmes[index].stop <= CAP_ANCHOR) {
+      capPast++;
+    } else {
+      capFuture++;
+      if (!capFirstFuture) {
+        capFirstFuture = capAll.programmes[index];
+      }
+    }
+  }
+  same('anchor keeps look-back programmes', capPast, 24);
+  same('anchor caps only forward programmes', capFuture, 24);
+  same('anchor keeps the programme at the anchor',
+    capFirstFuture && capFirstFuture.title, 'P0');
+  var capNn = epg.nowNext(epg.programmesFor(capAll.programmes, 'cap'), CAP_ANCHOR);
+  same('anchor: now survives the 6h look-back', capNn.now && capNn.now.title, 'P0');
+  same('anchor: next survives the 6h look-back', capNn.next && capNn.next.title, 'P1');
+  same('anchor accepts a Date', epg.parseXmltv(CAP_XML, {
+    from: CAP_ANCHOR - 21600000, to: CAP_ANCHOR + 86400000,
+    perChannel: 24, anchor: new Date(CAP_ANCHOR)
+  }).programmes.length, 48);
+
+  /* Передача в эфире остаётся, даже если лимит уже израсходован. */
+  var airing = epg.parseXmltv(AIRING_XML, { perChannel: 1, anchor: CAP_ANCHOR });
+  same('anchor keeps the airing programme over the cap', airing.programmes.length, 2);
+  var airingNn = epg.nowNext(airing.programmes, CAP_ANCHOR);
+  same('anchor airing programme is now', airingNn.now && airingNn.now.title, 'OnAir');
+
+  /* Date вместо epoch ms в границах окна. */
+  var dateWindowed = epg.parseXmltv(XMLTV, {
+    from: new Date(Date.UTC(2026, 10, 29, 6, 30)),
+    to: new Date(Date.UTC(2026, 10, 29, 7, 30))
+  });
+  same('Date objects accepted as window bounds', dateWindowed.programmes.length, 2);
+
+  /* Положительные дробные limit/perChannel не должны становиться 0. */
+  same('fractional limit floors to 1',
+    epg.parseXmltv(XMLTV, { limit: 0.5 }).programmes.length, 1);
+  same('fractional perChannel floors to 1',
+    epg.parseXmltv(XMLTV, { perChannel: 0.5 }).programmes.length, 2);
+
+  /* channelIds: пробелы срезаются, '__proto__' — обычный ключ. */
+  same('channelIds entries are trimmed',
+    epg.parseXmltv(XMLTV, { channelIds: [' ntv '] }).programmes.length, 2);
+  same('channelIds __proto__ is a plain key',
+    epg.parseXmltv(PROTO_XML, { channelIds: ['__proto__'] }).programmes.length, 1);
+
   /* --- 5. сущности и CDATA ----------------------------------------------- */
   var entity = epg.parseXmltv(ENTITY_XML);
   same('numeric and named entities decoded', entity.programmes[0].title, ENTITY_TITLE);
@@ -287,6 +512,42 @@ function runSuite(epg) {
     ['sq', 'sq', 'Название']);
 
   same('title whitespace collapsed', epg.parseXmltv(WS_XML).programmes[0].title, 'Много пробелов');
+
+  /* --- 5a. самозакрытые теги, смешанный CDATA, комментарии, '>' ---------- */
+  var selfClosing = epg.parseXmltv(SELF_CLOSING_XML);
+  same('self-closing channel kept', selfClosing.channels.length, 1);
+  same('self-closing channel has no names', selfClosing.channels[0].names, []);
+  same('self-closing title skipped, next title used', selfClosing.programmes[0].title, 'Real');
+  same('self-closing desc still read', selfClosing.programmes[0].desc, 'D');
+  same('self-closing icon src read', selfClosing.programmes[0].icon,
+    'https://self.example/i.png');
+
+  same('mixed text and CDATA concatenated',
+    epg.parseXmltv(MIXED_CDATA_XML).programmes[0].title, 'Foo Bar <b>&amp;</b> Baz');
+
+  var comments = epg.parseXmltv(COMMENT_XML);
+  same('commented-out programme ignored',
+    [comments.programmes.length, comments.programmes[0].title], [1, 'A']);
+  same('comment markers inside CDATA are preserved',
+    epg.parseXmltv(COMMENT_CDATA_XML).programmes[0].title, 'a <!-- b --> c');
+
+  var quoteGt = epg.parseXmltv(QUOTE_GT_XML, { channelIds: ['a>b'] });
+  same('> inside quoted channel attribute does not end the tag',
+    quoteGt.programmes.length, 1);
+  same('> inside quoted attribute: channel kept', quoteGt.programmes[0].channel, 'a>b');
+  same('> inside quoted title attribute does not end the tag',
+    quoteGt.programmes[0].title, 'GT');
+
+  same('icon inside rating block is not a programme icon',
+    epg.parseXmltv(RATING_ICON_XML).programmes[0].icon, '');
+  same('direct icon after a rating block is found',
+    epg.parseXmltv(DIRECT_ICON_AFTER_RATING_XML).programmes[0].icon,
+    'https://direct.example/i.png');
+
+  /* нулевая длина: точка на границе from остаётся, более ранняя — нет. */
+  var zeroFrom = epg.parseXmltv(ZERO_XML, { from: Date.UTC(2026, 10, 29, 9) });
+  same('zero-length programme at from is kept', zeroFrom.programmes.length, 1);
+  same('zero-length programme at from keeps its title', zeroFrom.programmes[0].title, 'Zero');
 
   /* --- 6. мусор и усечённый XML ----------------------------------------- */
   var mal = epg.parseXmltv(MALFORMED_XML);
@@ -325,6 +586,11 @@ function runSuite(epg) {
   same('match tolerates junk', [epg.matchChannelId(null, null), epg.matchChannelId({}, [])], ['', '']);
   same('exact id wins over display-name collision',
     epg.matchChannelId({ tvgId: 'fx', name: 'НТВ' }, parsed.channels), 'fx');
+  same('match by tvg-name when display name differs',
+    epg.matchChannelId({ tvgId: '', name: 'НТВ HD', tvgName: 'НТВ' },
+      [{ id: 'ntv', names: ['НТВ'] }]), 'ntv');
+  same('match by tvg-name against display-name',
+    epg.matchChannelId({ name: 'X', tvgName: 'NTV' }, parsed.channels), 'ntv');
 
   /* --- 8. nowNext -------------------------------------------------------- */
   var nn = epg.nowNext(parsed.programmes, P1_START);
@@ -368,6 +634,14 @@ function runSuite(epg) {
   same('nowNext junk list -> nulls', [nn.now, nn.next], [null, null]);
   nn = epg.nowNext([null, {}, { start: 'x' }], P1_START);
   same('nowNext junk items -> nulls', [nn.now, nn.next], [null, null]);
+
+  /* Number(null) === 0: пустой start/stop — не эпоха и не «сейчас». */
+  nn = epg.nowNext([{ channel: 'x', start: null, stop: 1000, title: 'bad' }], 500);
+  same('nowNext ignores null start', [nn.now, nn.next], [null, null]);
+  nn = epg.nowNext([{ channel: 'x', start: '', stop: 1000, title: 'bad' }], 500);
+  same('nowNext ignores empty start', [nn.now, nn.next], [null, null]);
+  nn = epg.nowNext([{ channel: 'x', start: 100, stop: null, title: 'no stop' }], 150);
+  same('nowNext does not treat a null stop as zero', nn.now, null);
 
   /* --- 9. programmesFor -------------------------------------------------- */
   var ntvList = epg.programmesFor(parsed.programmes, 'ntv');
@@ -435,8 +709,8 @@ var MUTATIONS = [
   },
   {
     name: 'CDATA not unwrapped',
-    search: 'if (text.slice(start, start + 9) === CDATA_OPEN) {',
-    replace: 'if (false) {'
+    search: 'var open = text.indexOf(CDATA_OPEN, index);',
+    replace: 'var open = -1;'
   },
   {
     name: 'preferred language ignored',
@@ -454,6 +728,11 @@ var MUTATIONS = [
     replace: 'if (false) {'
   },
   {
+    name: 'per-channel limit ignored',
+    search: 'if (perChannel) {',
+    replace: 'if (false) {'
+  },
+  {
     name: 'x-tvg-url alias ignored',
     search: "if (value === undefined) { value = attributes['x-tvg-url']; }",
     replace: "if (false) { value = ''; }"
@@ -462,6 +741,81 @@ var MUTATIONS = [
     name: 'hex entity parsed as decimal',
     search: 'hex ? 16 : 10',
     replace: '10'
+  },
+  {
+    name: 'per-channel cap ignores the anchor',
+    search: 'var eligible = anchor === null || stop > anchor;',
+    replace: 'var eligible = true;'
+  },
+  {
+    name: 'airing programme is not exempt from the cap',
+    search: 'if (seen >= perChannel && !airing) {',
+    replace: 'if (seen >= perChannel) {'
+  },
+  {
+    name: 'language region subtag ignored',
+    search: 'var cut = text.search(/[_-]/);',
+    replace: 'var cut = -1;'
+  },
+  {
+    name: 'tvg-name matching disabled',
+    search: 'var candidates = [normalizeKey(source.name), normalizeKey(source.tvgName)];',
+    replace: 'var candidates = [normalizeKey(source.name)];'
+  },
+  {
+    name: 'self-closing child tags pair with the next close tag',
+    search: 'return /\\/\\s*>$/.test(tagText);',
+    replace: 'return false;'
+  },
+  {
+    name: 'partial XMLTV dates rejected',
+    search: 'digits !== 4 && digits !== 6 && digits !== 8 && digits !== 10 && digits !== 12 && digits !== 14',
+    replace: 'digits !== 14'
+  },
+  {
+    name: 'XML comments parsed as elements',
+    search: "xmlText.indexOf('<!--') < 0 ? xmlText : stripComments(xmlText)",
+    replace: 'xmlText'
+  },
+  {
+    name: 'channelIds entries are not trimmed',
+    search: "var key = '#' + trimText(channelIds[index]);",
+    replace: "var key = '#' + toText(channelIds[index]);"
+  },
+  {
+    name: 'channelIds keys lose the # prefix',
+    search: "hasOwn(channelIds, '#' + channel)",
+    replace: 'hasOwn(channelIds, channel)'
+  },
+  {
+    name: 'tag end ignores quoted attributes',
+    search: 'quote = code;',
+    replace: 'quote = 0;'
+  },
+  {
+    name: 'two-digit year fix skipped',
+    search: 'corrected.setUTCFullYear(year);',
+    replace: 'corrected.setUTCFullYear(year + 1900);'
+  },
+  {
+    name: 'null start treated as epoch zero',
+    search: "if (item.start === null || item.start === undefined || item.start === '') {",
+    replace: 'if (false) {'
+  },
+  {
+    name: 'fractional limit floors to zero (unlimited)',
+    search: 'Math.max(1, Math.floor(opts.limit))',
+    replace: 'Math.floor(opts.limit)'
+  },
+  {
+    name: 'fractional perChannel floors to zero (unlimited)',
+    search: 'Math.max(1, Math.floor(opts.perChannel))',
+    replace: 'Math.floor(opts.perChannel)'
+  },
+  {
+    name: 'icons inside rating blocks taken as programme icons',
+    search: 'if (!insideRatingBlock(body, open)) {',
+    replace: 'if (true) {'
   }
 ];
 

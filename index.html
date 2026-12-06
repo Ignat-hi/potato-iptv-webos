@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
 <title>Potato IPTV</title>
 <link rel="stylesheet" href="css/style.css">
+<link rel="stylesheet" href="css/guide.css">
 </head>
 <body>
 
@@ -13,34 +14,34 @@
   <!-- ============================================================
        TV-0  SPLASH
        ============================================================ -->
-  <section id="screen-splash" class="screen is-active">
+  <div id="screen-splash" class="screen is-active">
     <div class="splash-inner">
       <div class="splash-mascot">
         <img id="splash-mascot-img" src="assets/mascot.svg" alt="">
       </div>
       <div class="splash-word">POTATO IPTV</div>
     </div>
-  </section>
+  </div>
 
   <!-- ============================================================
        TV-2  PLAYER
        ============================================================ -->
-  <section id="screen-player" class="screen">
+  <div id="screen-player" class="screen">
 
-    <header class="hdr">
+    <div class="hdr">
       <div class="hdr-left">
-        <button id="badge-quality" class="qbadge fz-header" type="button">1080p</button>
+        <button id="badge-quality" class="qbadge fz-header" type="button" aria-haspopup="true" aria-expanded="false">1080p</button>
         <span id="hdr-channel" class="hdr-name"></span>
       </div>
       <div class="hdr-right">
-        <button id="btn-wifi" class="hbtn" type="button" aria-label="Сеть"></button>
+        <span id="btn-wifi" class="hbtn" role="img" aria-label="Сеть"></span>
         <button id="btn-mute" class="hbtn fz-header" type="button" aria-label="Звук"></button>
       </div>
-    </header>
+    </div>
     <div class="hdiv hdiv-hdr"></div>
 
     <div id="video-wrap">
-      <video id="video" preload="auto" autoplay playsinline webkit-playsinline></video>
+      <video id="video" preload="auto" autoplay playsinline></video>
 
       <div id="spinner" class="spinner">
         <svg viewBox="0 0 64 64" width="140" height="140" aria-hidden="true">
@@ -63,18 +64,11 @@
         </div>
       </div>
 
-      <div id="error-card" class="errcard">
-        <div class="errcard-title">СИГНАЛ ПОТЕРЯН</div>
-        <div id="err-reason" class="errcard-sub">поток недоступен</div>
-        <div id="err-tech" class="errcard-tech"></div>
-        <button id="btn-retry" class="rbtn fz-error" type="button">ПОВТОРИТЬ</button>
-      </div>
-
     </div>
 
     <div class="hdiv hdiv-ctl"></div>
 
-    <div id="ctlbar" class="ctlbar">
+    <div class="ctlbar">
       <button id="ctl-home" class="ctl fz-player" type="button" aria-label="Каналы"><span class="ico"></span></button>
       <button id="ctl-play" class="ctl fz-player" type="button" aria-label="Пауза"><span class="ico"></span></button>
       <button id="ctl-list" class="ctl fz-player" type="button" aria-label="Плейлист"><span class="ico"></span></button>
@@ -83,13 +77,13 @@
     <!-- TV-3 : quality tray (right) -->
     <div id="quality-tray" class="tray tray-right">
       <div class="tray-inner">
-        <button class="q-pill fz-quality" data-quality="480" type="button">
+        <button class="q-pill fz-quality" data-quality="480" type="button" aria-pressed="false">
           <span class="q-check ico"></span><span class="q-label">480p</span>
         </button>
-        <button class="q-pill fz-quality" data-quality="720" type="button">
+        <button class="q-pill fz-quality" data-quality="720" type="button" aria-pressed="false">
           <span class="q-check ico"></span><span class="q-label">720p</span>
         </button>
-        <button class="q-pill fz-quality" data-quality="1080" type="button">
+        <button class="q-pill fz-quality" data-quality="1080" type="button" aria-pressed="true">
           <span class="q-check ico"></span><span class="q-label">1080p</span>
         </button>
       </div>
@@ -97,40 +91,45 @@
 
     <!-- settings tray is a stage-level overlay: открывается и из плеера, и из панели каналов -->
 
-  </section>
+  </div>
 
   <!-- ============================================================
        TV-1  CHANNEL PANEL
        ============================================================ -->
-  <section id="screen-panel" class="screen">
+  <div id="screen-panel" class="screen">
 
-    <header class="hdr">
+    <div class="hdr">
       <div class="hdr-left">
-        <img id="panel-mascot" class="mascot-sm" src="assets/mascot.svg" alt="">
+        <img class="mascot-sm" src="assets/mascot.svg" alt="">
       </div>
       <div class="hdr-right">
-        <button id="panel-wifi" class="hbtn" type="button" aria-label="Сеть"></button>
+        <span id="panel-wifi" class="hbtn" role="img" aria-label="Сеть"></span>
         <button id="panel-close" class="hbtn fz-header" type="button" aria-label="Закрыть"></button>
       </div>
-    </header>
+    </div>
     <div class="hdiv hdiv-hdr"></div>
 
     <div id="rail-viewport">
       <div id="rail"></div>
     </div>
 
-    <div id="panel-empty" class="panel-empty">
+    <div id="panel-empty" class="panel-empty" role="status" aria-live="polite">
       <div class="panel-empty-title">НЕТ КАНАЛОВ</div>
-      <div class="panel-empty-sub">добавь запись в js/channels.js</div>
+      <div id="panel-empty-sub" class="panel-empty-sub">плейлист не загружен или пуст</div>
     </div>
 
     <div class="hdiv hdiv-foot"></div>
 
     <div id="panel-foot">
-      <button id="btn-settings" class="hbtn hbtn-foot fz-panelbar" type="button" aria-label="Настройки"></button>
+      <!-- порядок в DOM = порядок слева направо: app.js строит зону panelbar
+           по DOM, а позиции заданы absolute-смещениями справа -->
+      <button id="btn-search" class="hbtn fz-panelbar" type="button" aria-label="Поиск"></button>
+      <button id="btn-guide" class="hbtn fz-panelbar" type="button" aria-label="Телепрограмма"></button>
+      <button id="btn-favorites" class="hbtn fz-panelbar star-btn" type="button" aria-label="Только избранное" aria-pressed="false">★</button>
+      <button id="btn-settings" class="hbtn fz-panelbar" type="button" aria-label="Настройки" aria-haspopup="true" aria-expanded="false"></button>
     </div>
 
-  </section>
+  </div>
 
   <!-- ============================================================
        STAGE-LEVEL OVERLAYS (поверх любого экрана)
@@ -146,13 +145,49 @@
     </div>
   </div>
 
-  <div id="toast" class="toast"></div>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <!-- Карточка ошибки — на уровне сцены, а не внутри #screen-player:
+       app.js ставит на неё фокус с любого экрана, а неактивный экран
+       (opacity 0 / visibility hidden) сделал бы её недостижимой. -->
+  <div id="error-card" class="errcard" role="alert">
+    <div class="errcard-title">СИГНАЛ ПОТЕРЯН</div>
+    <div id="err-reason" class="errcard-sub">поток недоступен</div>
+    <div id="err-tech" class="errcard-tech"></div>
+    <button id="btn-retry" class="rbtn fz-error" type="button">ПОВТОРИТЬ</button>
+  </div>
+
+  <!-- ============================================================
+       STAGE-LEVEL: телепрограмма (js/guide.js) и поиск (js/app.js)
+       ============================================================ -->
+  <div id="guide-root" role="dialog" aria-modal="true" aria-label="Телепрограмма"></div>
+
+  <div id="search-root" class="search" role="dialog" aria-modal="true" aria-labelledby="search-title">
+    <div class="search-head">
+      <div id="search-title" class="search-title">ПОИСК</div>
+      <button id="search-close" class="hbtn fz-searchbar" type="button" aria-label="Закрыть"></button>
+    </div>
+    <div class="search-box">
+      <input id="search-input" class="search-input fz-searchinput" type="text"
+             autocomplete="off" spellcheck="false" placeholder="Канал или передача"
+             aria-label="Поиск канала или передачи">
+    </div>
+    <div id="search-results" class="search-results"></div>
+    <div id="search-empty" class="search-empty" role="status" aria-live="polite">НИЧЕГО НЕ НАЙДЕНО</div>
+  </div>
 
 </div>
 
 <script src="js/icons.js"></script>
 <script src="js/playlist.js"></script>
 <script src="js/epg.js"></script>
+<script src="js/catchup.js"></script>
+<script src="js/epglive.js"></script>
+<script src="js/xtream.js"></script>
+<script src="js/search.js"></script>
+<script src="js/favorites.js"></script>
+<script src="js/reminders.js"></script>
+<script src="js/guide.js"></script>
 <script src="js/channels.js"></script>
 <script src="js/luna.js"></script>
 <script src="js/remote.js"></script>

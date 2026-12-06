@@ -1,9 +1,10 @@
 /* ============================================================
-   Orbit IPTV — webOS 3.0 stylesheet
+   Potato IPTV — webOS 3.0 stylesheet
    Design language: pure black #000, white elements, 2px white
    hairline dividers, #141414 panels, magenta #ff2d78 focus.
    NO gradients, NO shadows, NO blur, NO CSS variables, NO flex gap,
-   NO clamp. Animations: transform/opacity only, 120-220ms.
+   NO clamp. Motion: transform/opacity, 140-200ms; colour changes are
+   focus feedback, not entrance/exit animation.
    ============================================================ */
 
 html, body {
@@ -21,7 +22,9 @@ html, body {
   -webkit-tap-highlight-color: rgba(0,0,0,0);
 }
 
-body.hide-cursor { cursor: none; }
+/* во время просмотра курсор скрыт и над кнопками: у button свой cursor:pointer */
+body.hide-cursor,
+body.hide-cursor * { cursor: none; }
 
 * { box-sizing: border-box; outline: none; }
 
@@ -63,13 +66,17 @@ img { -webkit-user-drag: none; border: 0; }
   opacity: 0;
   visibility: hidden;
   z-index: 1;
-  -webkit-transition: opacity 180ms linear;
-  transition: opacity 180ms linear;
+  /* visibility переключается с задержкой на время затухания, иначе
+     элемент исчезает в первом кадре и анимации выхода не видно */
+  -webkit-transition: opacity 180ms linear, visibility 0s linear 180ms;
+  transition: opacity 180ms linear, visibility 0s linear 180ms;
 }
 .screen.is-active {
   opacity: 1;
   visibility: visible;
   z-index: 2;
+  -webkit-transition-delay: 0s, 0s;
+  transition-delay: 0s, 0s;
 }
 
 /* ---------- hairline dividers ---------- */
@@ -80,8 +87,8 @@ img { -webkit-user-drag: none; border: 0; }
   height: 2px;
   background: #ffffff;
   z-index: 5;
-  -webkit-transition: opacity 220ms linear;
-  transition: opacity 220ms linear;
+  -webkit-transition: opacity 180ms linear;
+  transition: opacity 180ms linear;
 }
 .hdiv-hdr  { top: 96px; }
 .hdiv-ctl  { bottom: 120px; }
@@ -91,16 +98,17 @@ img { -webkit-user-drag: none; border: 0; }
    #stage.ui-off ставит app.js после 5 с бездействия, когда идёт видео.
    Любая клавиша/движение мыши возвращают интерфейс. */
 .hdr, .ctlbar {
-  -webkit-transition: opacity 220ms linear;
-  transition: opacity 220ms linear;
+  -webkit-transition: opacity 180ms linear;
+  transition: opacity 180ms linear;
 }
 #stage.ui-off .hdr,
 #stage.ui-off .ctlbar,
 #stage.ui-off .hdiv {
   opacity: 0;
-  /* visibility здесь намеренно НЕ трогаем: в Chromium 38 `visibility`
-     не анимируется и элементы исчезали бы без плавного затухания.
-     opacity 0 + pointer-events: none даёт тот же эффект без перехвата кликов. */
+  /* visibility здесь намеренно НЕ трогаем: элемент должен оставаться
+     на месте и просто гаснуть по opacity, а pointer-events отключает
+     перехват кликов. Плавный выход накладок даёт пара opacity+visibility
+     с задержкой (см. .screen, .toast и т.д.). */
   pointer-events: none;
 }
 
@@ -119,6 +127,7 @@ img { -webkit-user-drag: none; border: 0; }
 .hdr-left {
   position: absolute;
   left: 64px;
+  right: 260px;          /* не заезжаем под кнопки .hdr-right */
   top: 0;
   height: 96px;
   line-height: 96px;
@@ -154,8 +163,6 @@ img { -webkit-user-drag: none; border: 0; }
 }
 .hbtn.is-focused { background: #ff2d78; }
 
-.hbtn-foot { margin: 12px 0 0 0; }
-
 .mascot-sm {
   display: inline-block;
   vertical-align: middle;
@@ -171,7 +178,6 @@ img { -webkit-user-drag: none; border: 0; }
   height: 52px;
   line-height: 48px;
   padding: 0 24px;
-  margin-top: 22px;
   border: 2px solid #ffffff;
   border-radius: 26px;
   background: rgba(255,255,255,0);
@@ -191,12 +197,16 @@ img { -webkit-user-drag: none; border: 0; }
   display: inline-block;
   vertical-align: middle;
   margin-left: 28px;
+  max-width: 1300px;     /* 100% не годится: слева в строке стоит бейдж качества */
   font-size: 30px;
   font-weight: 700;
   letter-spacing: 0.10em;
   text-transform: uppercase;
   color: #ffffff;
   opacity: 0.85;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* ============================================================
@@ -241,9 +251,9 @@ img { -webkit-user-drag: none; border: 0; }
 #video-wrap {
   position: absolute;
   left: 0;
-  top: 98px;
+  top: 0;
   width: 1920px;
-  height: 860px;
+  height: 1080px;
   background: #000000;
   overflow: hidden;
   z-index: 3;
@@ -254,9 +264,8 @@ img { -webkit-user-drag: none; border: 0; }
   left: 0;
   top: 0;
   width: 1920px;
-  height: 860px;
+  height: 1080px;
   background: #000000;
-  -o-object-fit: contain;
   object-fit: contain;
   display: block;
 }
@@ -272,12 +281,14 @@ img { -webkit-user-drag: none; border: 0; }
   z-index: 20;
   opacity: 0;
   visibility: hidden;
-  -webkit-transition: opacity 160ms linear;
-  transition: opacity 160ms linear;
+  -webkit-transition: opacity 160ms linear, visibility 0s linear 160ms;
+  transition: opacity 160ms linear, visibility 0s linear 160ms;
 }
 .spinner.is-on {
   opacity: 1;
   visibility: visible;
+  -webkit-transition-delay: 0s, 0s;
+  transition-delay: 0s, 0s;
 }
 .spinner svg {
   display: block;
@@ -309,31 +320,32 @@ img { -webkit-user-drag: none; border: 0; }
   visibility: hidden;
   -webkit-transform: translate3d(0, 16px, 0);
   transform: translate3d(0, 16px, 0);
-  -webkit-transition: opacity 180ms linear, -webkit-transform 180ms linear;
-  transition: opacity 180ms linear, transform 180ms linear;
+  -webkit-transition: opacity 180ms linear, -webkit-transform 180ms linear, visibility 0s linear 180ms;
+  transition: opacity 180ms linear, transform 180ms linear, visibility 0s linear 180ms;
 }
 .banner.is-on {
   opacity: 1;
   visibility: visible;
   -webkit-transform: translate3d(0, 0, 0);
   transform: translate3d(0, 0, 0);
+  -webkit-transition-delay: 0s, 0s, 0s;
+  transition-delay: 0s, 0s, 0s;
 }
+/* Номер — float, текстовый блок — BFC (overflow: hidden): колонка номера
+   растягивается под 3–4 цифры, текст сам сдвигается вправо без наложения. */
 .banner-num {
-  position: absolute;
-  left: 48px;
-  top: 34px;
-  width: 130px;
+  float: left;
+  margin: 34px 24px 0 48px;
   font-size: 84px;
   line-height: 84px;
   font-weight: 900;
   letter-spacing: 0.02em;
   color: #ffffff;
+  white-space: nowrap;
 }
 .banner-txt {
-  position: absolute;
-  left: 190px;
-  top: 44px;
-  right: 32px;
+  margin: 44px 32px 0 0;
+  overflow: hidden;
 }
 .banner-name {
   font-size: 40px;
@@ -343,6 +355,7 @@ img { -webkit-user-drag: none; border: 0; }
   color: #ffffff;
   white-space: nowrap;
   overflow: hidden;
+  text-overflow: ellipsis;
 }
 .banner-sub {
   margin-top: 8px;
@@ -352,6 +365,9 @@ img { -webkit-user-drag: none; border: 0; }
   letter-spacing: 0.16em;
   text-transform: uppercase;
   color: rgba(255,255,255,0.62);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* ---------- error card ---------- */
@@ -368,23 +384,28 @@ img { -webkit-user-drag: none; border: 0; }
   z-index: 24;
   opacity: 0;
   visibility: hidden;
-  -webkit-transition: opacity 160ms linear;
-  transition: opacity 160ms linear;
+  -webkit-transition: opacity 160ms linear, visibility 0s linear 160ms;
+  transition: opacity 160ms linear, visibility 0s linear 160ms;
 }
 .errcard.is-on {
   opacity: 1;
   visibility: visible;
+  -webkit-transition-delay: 0s, 0s;
+  transition-delay: 0s, 0s;
 }
 .errcard-tech {
   position: absolute;
   left: 0;
-  bottom: 26px;
+  bottom: 20px;
   width: 760px;
   text-align: center;
   font-size: 18px;
   line-height: 22px;
   letter-spacing: 0.04em;
-  color: #7a7a7a;
+  color: #8f8f8f;            /* 5.7:1 на #141414 (было #7a7a7a = 4.29:1) */
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .errcard-title {
   position: absolute;
@@ -452,14 +473,16 @@ img { -webkit-user-drag: none; border: 0; }
   visibility: hidden;
   -webkit-transform: translate3d(0, -12px, 0);
   transform: translate3d(0, -12px, 0);
-  -webkit-transition: opacity 160ms linear, -webkit-transform 160ms linear;
-  transition: opacity 160ms linear, transform 160ms linear;
+  -webkit-transition: opacity 160ms linear, -webkit-transform 160ms linear, visibility 0s linear 160ms;
+  transition: opacity 160ms linear, transform 160ms linear, visibility 0s linear 160ms;
 }
 .toast.is-on {
   opacity: 1;
   visibility: visible;
   -webkit-transform: translate3d(0, 0, 0);
   transform: translate3d(0, 0, 0);
+  -webkit-transition-delay: 0s, 0s, 0s;
+  transition-delay: 0s, 0s, 0s;
 }
 
 /* ---------- bottom control bar ---------- */
@@ -506,12 +529,14 @@ img { -webkit-user-drag: none; border: 0; }
   z-index: 15;
   opacity: 0;
   visibility: hidden;
-  -webkit-transition: opacity 160ms linear, -webkit-transform 160ms linear;
-  transition: opacity 160ms linear, transform 160ms linear;
+  -webkit-transition: opacity 160ms linear, -webkit-transform 160ms linear, visibility 0s linear 160ms;
+  transition: opacity 160ms linear, transform 160ms linear, visibility 0s linear 160ms;
 }
 .tray.is-on {
   opacity: 1;
   visibility: visible;
+  -webkit-transition-delay: 0s, 0s, 0s;
+  transition-delay: 0s, 0s, 0s;
 }
 .tray-right {
   right: 72px;
@@ -653,7 +678,6 @@ img { -webkit-user-drag: none; border: 0; }
   top: 0;
   width: 272px;
   height: 272px;
-  -o-object-fit: contain;
   object-fit: contain;
   display: none;
 }
@@ -673,6 +697,7 @@ img { -webkit-user-drag: none; border: 0; }
   color: #ffffff;
   white-space: nowrap;
   overflow: hidden;
+  text-overflow: ellipsis;
 }
 .card.has-logo .card-txt { display: none; }
 
@@ -696,8 +721,6 @@ img { -webkit-user-drag: none; border: 0; }
   background: #141414;
   z-index: 6;
 }
-#btn-settings { position: absolute; right: 56px; top: 0; }
-
 .panel-empty {
   position: absolute;
   left: 0;
@@ -722,15 +745,12 @@ img { -webkit-user-drag: none; border: 0; }
 }
 
 /* ============================================================
-   preload / tuning
+   Анимации ВЫКЛ
    ============================================================ */
-#stage.tuning .screen { -webkit-transition: none; transition: none; }
-
-/* Анимации ВЫКЛ: гасим все переходы и анимации, кроме спиннера загрузки.
+/* Гасим все переходы и анимации, кроме спиннера загрузки.
    Важно: :not() со сложным аргументом понимают только движки с Selectors 4.
    На webOS 3.0 (Chromium 38) такое правило отбрасывается целиком, поэтому
-   целиком, поэтому исключение сделано вторым правилом с !important,
-   а не через :not(). */
+   исключение сделано вторым правилом с !important, а не через :not(). */
 html.no-anim * {
   -webkit-transition: none !important;
   transition: none !important;
@@ -741,3 +761,177 @@ html.no-anim .spinner svg {
   -webkit-animation: orbit-spin 1.15s linear infinite !important;
   animation: orbit-spin 1.15s linear infinite !important;
 }
+
+/* ============================================================
+   Поиск (js/app.js) и служебные элементы панели
+   ============================================================ */
+
+/* нижняя панель: четыре кнопки справа, шаг 88px */
+#btn-settings { position: absolute; right: 56px; top: 0; }
+#btn-favorites { position: absolute; right: 144px; top: 0; }
+#btn-guide { position: absolute; right: 232px; top: 0; }
+#btn-search { position: absolute; right: 320px; top: 0; }
+
+.star-btn {
+  font-size: 42px;
+  line-height: 72px;
+  text-align: center;
+  color: rgba(255,255,255,0.55);
+}
+.star-btn.is-on { color: #ff2d78; }
+.star-btn.is-focused { color: #ffffff; }
+
+/* звезда избранного на карточке канала */
+.card-fav {
+  position: absolute;
+  right: 18px;
+  top: 12px;
+  font-size: 30px;
+  line-height: 30px;
+  color: #ff2d78;
+  z-index: 2;
+}
+
+/* ---------- поиск ---------- */
+.search {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1920px;
+  height: 1080px;
+  background: #000000;
+  z-index: 25;
+  opacity: 0;
+  visibility: hidden;
+  -webkit-transition: opacity 180ms linear, visibility 0s linear 180ms;
+  transition: opacity 180ms linear, visibility 0s linear 180ms;
+}
+.search.is-on {
+  opacity: 1;
+  visibility: visible;
+  -webkit-transition-delay: 0s, 0s;
+  transition-delay: 0s, 0s;
+}
+.search-head {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1920px;
+  height: 96px;
+  background: #141414;
+}
+.search-title {
+  position: absolute;
+  left: 64px;
+  top: 0;
+  height: 96px;
+  line-height: 96px;
+  font-size: 34px;
+  font-weight: 900;
+  letter-spacing: 0.14em;
+  color: #ffffff;
+}
+#search-close {
+  position: absolute;
+  right: 56px;
+  top: 0;               /* отступ 12px даёт margin-top самого .hbtn */
+}
+.search-box {
+  position: absolute;
+  left: 120px;
+  top: 160px;
+  width: 1680px;
+  height: 96px;
+  border-bottom: 2px solid #ffffff;
+}
+.search-input {
+  width: 1680px;
+  height: 90px;
+  padding: 0 8px;
+  background: transparent;
+  border: 0;
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 44px;
+  letter-spacing: 0.02em;
+  outline: none;
+  -webkit-user-select: text;
+  user-select: text;
+}
+/* Фокус поля — сплошная заливка акцентом: #ff2d78 против #000 даёт 5.9:1,
+   видно с дивана; глобальный outline: none остаётся, индикатор — фон. */
+.search-input.is-focused,
+.search-input:focus {
+  background: #ff2d78;
+  color: #000000;
+}
+.search-input.is-focused::-webkit-input-placeholder,
+.search-input:focus::-webkit-input-placeholder { color: rgba(0,0,0,0.55); }
+.search-input::-webkit-input-placeholder { color: rgba(255,255,255,0.35); }
+/* 672px = 8 строк по 84px: окно заканчивается ровно на границе строки.
+   overflow: hidden остаётся скролл-контейнером, app.js двигает scrollTop. */
+.search-results {
+  position: absolute;
+  left: 120px;
+  top: 300px;
+  width: 1680px;
+  height: 672px;
+  overflow: hidden;
+}
+.search-item {
+  position: relative;
+  display: block;
+  width: 1680px;
+  height: 84px;
+  line-height: 84px;
+  padding: 0 520px 0 28px;   /* справа зарезервирована колонка времени */
+  border-bottom: 2px solid rgba(255,255,255,0.16);
+  text-align: left;
+  font-size: 32px;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.search-item.is-focused { background: #ff2d78; }
+.search-name {
+  display: inline-block;
+  vertical-align: top;
+  max-width: 1000px;
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.search-group {
+  margin-left: 22px;
+  font-size: 24px;
+  color: rgba(255,255,255,0.55);
+}
+.search-item.is-focused .search-group { color: #ffffff; }
+/* Время — не float: float после длинного имени падал на следующую строку
+   и наезжал на соседний результат. Теперь это колонка справа. */
+.search-time {
+  position: absolute;
+  right: 28px;
+  top: 0;
+  max-width: 460px;
+  line-height: 84px;
+  font-size: 24px;
+  color: rgba(255,255,255,0.55);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.search-item.is-focused .search-time { color: #ffffff; }
+.search-empty {
+  position: absolute;
+  left: 0;
+  top: 380px;
+  width: 1920px;
+  text-align: center;
+  font-size: 34px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: rgba(255,255,255,0.45);
+  display: none;
+}
+.search-empty.is-on { display: block; }

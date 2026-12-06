@@ -13,209 +13,186 @@
      num         номер канала (необязательно: иначе берётся индекс+1)
      name        название для карточки-фолбэка и баннера
      group       группа/жанр (используется в баннере и в M3U)
-     logo        путь к логотипу; пустая строка = показывать name текстом
-     background  цвет подложки карточки ("#141414" по умолчанию)
+     logo        точный путь к логотипу; пустая строка = показывать name текстом
+     background  цвет подложки карточки ("#141414" по умолчанию, см. safeColor в app.js)
      streams     { "480": url, "720": url, "1080": url } — любые подмножества,
-                 отсутствующие качества разрешаются фолбэком (см. playlist.js)
+                 отсутствующие качества разрешаются фолбэком (см. playlist.js).
+                 Ключ — честное качество ИМЕННО этого адреса: не заявляйте
+                 "1080", если поток реально отдаёт 720.
      alt         необязательный массив резервных URL: пробуются по очереди,
                  когда основной поток не завёлся (гео-блок, битый CDN)
      mp4         необязательный mp4-фолбэк на случай ошибки HLS
-     epg         необязательный { title: "..." } — то, что видно в баннере
+     epg         необязательный { title: "..." } — статичная подпись в баннере;
+                 «сейчас/далее» сюда не пишутся, их кладёт EPG-интеграция
+                 (app.js: applyEpg), а title показывается, пока данных нет
 
-   ЛОГОТИПЫ: .png -> .svg -> .jpg -> текст названия. Контейнер логотипа
-   работает с object-fit: contain, поэтому логотип не растягивается.
-   Если файла нет — карточка не ломается, просто показывает имя (name).
+   ЛОГОТИПЫ: приложение запрашивает ровно путь из logo и ничего не
+   перебирает — .png/.svg/.jpg это выбор файла, а не цепочка фолбэков.
+   Если картинка не загрузилась, карточка показывает name текстом.
+   Контейнер логотипа работает с object-fit: contain, поэтому логотип
+   не растягивается.
    ============================================================ */
 
 window.ORBIT_CHANNELS = [
 
   /* ---------------------------------------------------------
-     НТВ — боевой канал.
+     НТВ — ВЫКЛЮЧЕН. Напрямую телевизор эти адреса не играет.
 
-     Что даёт лог телевизора:
-         MEDIA_ERR_SRC_NOT_SUPPORTED · rs=0 · ns=3
-     Кодек ни при чём: ns=3 (NETWORK_NO_SOURCE) + rs=0 значит, что
-     не загрузился сам МАНИФЕСТ.
+     История: 2026-12-06 днём все адреса отдавали 403 при пустом
+     Referer (UA "...QtWebEngine/5.2.1 Chrome/38.0.2125.122
+     Safari/537.36 WebAppManager") — именно такой запрос шлёт
+     медиаэлемент. Вечером того же дня 403 больше не
+     воспроизводится: все пять адресов ниже отвечают 200 (206 с
+     Range) тому же профилю, а XHR из самой страницы приложения
+     получает 200 и читает тело (346 байт за 314 мс).
 
-     Замерено с ПК (каждый ответ повторён 3-6 раз):
-       - CDN НТВ не отдаёт Access-Control-Allow-Origin, но демо BIPBOP
-         играет и без него — значит не CORS;
-       - gzip на CDN НТВ НЕСТАБИЛЕН: официальный адрес с ?filter.tracks=
-         в 18:40 приезжал gzip 6/6, в 19:10 — чистый 3/3. Видео-варианты
-         tracks-v* сжаты почти всегда, аудио (tracks-a1) — нет;
-       - сегменты чистые: 200, video/MP2T, Accept-Ranges, без Referer.
+     Но <video> по-прежнему не играет: loadstart, затем тихий
+     stall — readyState 0, networkState 2, error нет. Плейлист,
+     отдающий 404, даёт ровно такую же картину, то есть этот stall
+     скрывает любую ошибку загрузки. Проверено и исключено:
+       - gzip: тот же рабочий плейлист mux, сжатый gzip и отданный
+         локально, играет (readyState 4);
+       - живой плейлист без EXT-X-ENDLIST играет так же;
+       - TLS: по plain http:// картина та же (stall);
+       - Referer: с пустым Referer сервер отдаёт 200.
+     Значит, ломается собственный fetch медиаэлемента к cdn.ntv.ru,
+     а не контент и не заголовки.
 
-     Поэтому выбирать один адрес бессмысленно — пробуем три подряд через
-     штатный механизм резервов (alt):
-       1) master ntv0_foreign/index.m3u8 — официальный, без параметров;
-       2) media ntv0_foreign/mono.m3u8 — тот же поток без обёртки;
-       3) тот же вариант с ?filter.tracks=v1a1 — этот параметр снимает gzip.
-     Какой заиграет — покажет телевизор, вручную ничего не надо.
+     Байтовый relay работает: локальный сервер забирал плейлист
+     (200, 367 байт) и сегменты (200, ~6,9 МБ) и отдавал их
+     медиаэлементу — loadedmetadata, loadeddata, canplay, playing,
+     readyState 4, buffered 60 с. Движок декодирует НТВ нормально;
+     не работает только прямой fetch с телевизора.
 
-     Качество одно (720p, H.264 Main@3.1, 1280x720, 3.41 Мбит/с): других
-     вариантов у НТВ нет, поэтому 1080/480 в меню честно помечаются
-     недоступными, а не врут.
+     Возвращать запись — через LAN-relay в tools/companion, который
+     качает HLS у CDN и отдаёт телевизору. Прокси, добавляющий
+     Referer, больше не нужен и не поможет.
+     Адреса для relay (качество одно, 720p 1280x720):
+       https://cdn.ntv.ru/ntv0_foreign/tracks-v1a1/mono.m3u8?filter.tracks=v1a1
+       https://cdn.ntv.ru/ntv0_foreign/mono.m3u8
+       https://cdn2.ntv.ru/ntv0_foreign/mono.m3u8
+       https://cdn.ntv.ru/ntv0_foreign/index.m3u8
+       https://cdn.ntv.ru/th_style/tracks-v1a1/mono.m3u8?filter.tracks=v1a1
      --------------------------------------------------------- */
-  {
-    id: 'ntv',
-    num: 1,
-    name: 'НТВ',
-    group: 'Общественные',
-    logo: 'assets/logos/ntv.png',
-    background: '#141414',
-    streams: {
-      '720': 'https://cdn.ntv.ru/ntv0_foreign/index.m3u8'
-    },
-    alt: [
-      'https://cdn.ntv.ru/ntv0_foreign/mono.m3u8',
-      'https://cdn.ntv.ru/ntv0_foreign/tracks-v1a1/mono.m3u8?filter.tracks=v1a1',
-      'https://cdn2.ntv.ru/ntv0_foreign/mono.m3u8'
-    ],
-    mp4: '',
-    epg: { title: 'Новости' }
-  },
 
   /* ---------------------------------------------------------
      ДЕМО-каналы. Публичные тестовые HLS-потоки, нужны, чтобы
-     карусель, переключение и меню качества были проверяемы
-     сразу после установки. Логотипов у них нет намеренно —
-     это штатная проверка текстового фолбэка карточки.
-     Удалять/заменять можно свободно.
+     карусель и переключение каналов были проверяемы сразу после
+     установки. У каждого — один поток 720p, проверенный в
+     эмуляторе webOS 3.0; других качеств у этих адресов нет,
+     поэтому меню честно оставляет только 720.
+     Логотипов у них нет намеренно — это штатная проверка
+     текстового фолбэка карточки. Удалять/заменять можно свободно.
+
+     Master с EXT-X-MEDIA:TYPE=SUBTITLES сюда нельзя: нативный HLS
+     webOS 3.0 на такой группе зависает. Поэтому demo2/demo3 ходят
+     на прямые TS-варианты без субтитров, а не на свои master'ы.
+     Master x36xhzz тоже не берём: в эмуляторе он падает (код 3).
      --------------------------------------------------------- */
   {
     id: 'demo1',
-    num: 2,
+    num: 1,
     name: 'DEMO BBB',
     group: 'Тест',
     logo: '',
-    background: '#141414',
     streams: {
-      '1080': 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8',
-      '720':  'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8',
-      '480':  'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8'
+      /* master x36xhzz в эмуляторе webOS 3.0 падает с кодом 3, а этот
+         media-плейлист (720p) играет — поэтому здесь сразу media. */
+      '720': 'https://test-streams.mux.dev/x36xhzz/url_0/193039199_mp4_h264_aac_hd_7.m3u8'
     },
-    mp4: 'https://media.w3.org/2010/05/sintel/trailer.mp4',
-    epg: { title: 'Big Buck Bunny' }
+    /* sintel trailer с media.w3.org отдавал 403 телевизору (проверено
+       2026-12-06 тем же профилем: UA WebAppManager, пустой Referer) —
+       поэтому фолбэк MDN flower.mp4: 206, 960x540, AAC-стерео.
+       Тот же файл стоит у demo2; для демо-фолбэка это допустимо. */
+    mp4: 'https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4',
+    epg: { title: 'Big Buck Bunny 720p' }
   },
   {
     id: 'demo2',
-    num: 3,
+    num: 2,
     name: 'DEMO BIPBOP',
     group: 'Тест',
     logo: '',
-    background: '#141414',
     streams: {
-      '1080': 'https://devstreaming-cdn.apple.com/videos/streaming/examples/img_bipbop_adv_example_ts/master.m3u8',
-      '720':  'https://devstreaming-cdn.apple.com/videos/streaming/examples/img_bipbop_adv_example_ts/master.m3u8',
-      '480':  'https://devstreaming-cdn.apple.com/videos/streaming/examples/img_bipbop_adv_example_ts/master.m3u8'
+      /* master img_bipbop_adv_example_ts — с TYPE=SUBTITLES (зависание
+         webOS 3.0), а прямой v5/prog_index.m3u8 идёт без звука (аудио
+         отдельной группой). gear4 — классический 4x3: TS, звук и видео
+         в одном сегменте, без EXT-X-MEDIA, 960x720; в эмуляторе играет. */
+      '720': 'https://devstreaming-cdn.apple.com/videos/streaming/examples/bipbop_4x3/gear4/prog_index.m3u8'
     },
     mp4: 'https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4',
     epg: { title: 'BipBop' }
   },
   {
     id: 'demo3',
-    num: 4,
+    num: 3,
     name: 'DEMO TOS',
     group: 'Тест',
     logo: '',
-    background: '#141414',
     streams: {
-      '1080': 'https://test-streams.mux.dev/tos_ismc/main.m3u8',
-      '720':  'https://test-streams.mux.dev/tos_ismc/main.m3u8',
-      '480':  'https://test-streams.mux.dev/tos_ismc/main.m3u8'
+      /* tos_ismc/main.m3u8 — master с TYPE=SUBTITLES, а его вариант
+         tos_1080p — fMP4 (init.mp4/.m4s), который webOS 3.0 не тянет.
+         Unified Streaming отдаёт тот же фильм обычным TS: звук и видео
+         в одном сегменте, без EXT-X-MEDIA; в эмуляторе играет.
+         1680x750 — ближайшее честное качество, 1080 у этого потока нет. */
+      '720': 'https://demo.unified-streaming.com/k8s/features/stable/video/tears-of-steel/tears-of-steel.ism/tears-of-steel-audio_eng=128002-video_eng=2200000.m3u8'
     },
     mp4: 'https://test-videos.co.uk/vids/bigbuckbunny/mp4/h264/360/Big_Buck_Bunny_360_10s_1MB.mp4',
     epg: { title: 'Tears of Steel' }
   },
 
   /* ---------------------------------------------------------
-     ДИАГНОСТИКА ПЛЕЕРА — 7 каналов. Нужны, чтобы отличить друг от друга
-     причины, которые с ПК выглядят одинаково: CORS, форма плейлиста,
-     gzip и «движок вообще не умеет живой эфир».
+     ДИАГНОСТИКА ПЛЕЕРА — 3 канала (91-93). Проверено в эмуляторе
+     webOS 3.0 (CDP-проба, та же страница, что идёт на TV).
 
-     Как читать результат (достаточно сказать, какие играют):
-       2 и 3 играют      -> media-плейлисты и отсутствие CORS не мешают;
-       3 нет, 7 да       -> мешает именно gzip (7 — тот же поток с обходом);
-       4, 7 нет, 6 да    -> проблема только у CDN НТВ (6 — чужой живой);
-       1-7 не играют     -> движок не тянет живой HLS вовсе.
+     Что доказывает каждый:
+       1 и 2 — master-vs-media: это один и тот же VOD (Big Buck
+         Bunny). Master 1 в эмуляторе падает с кодом 3, а media-
+         плейлист 2 играет. Значит, движку нельзя отдавать master —
+         только готовый media-плейлист;
+       3 — живой HLS: master с чужого CDN падает сразу с кодом 4.
+         Проверенных рабочих живых потоков на этом движке сейчас
+         нет (НТВ и его зеркала тоже не играют).
+
+     CORS ни при чём: нативный <video> его не проверяет. У mux
+     Access-Control-Allow-Origin: *, у НТВ его нет — для <video>
+     разницы нет.
+
+     НТВ в списке нет: все его адреса отдают 403 телевизору
+     (пустой Referer) — подробности в комментарии выше.
+
+     Если ТЕСТ 2 играет — сеть и движок в порядке.
      --------------------------------------------------------- */
   {
     id: 'test1',
     num: 91,
-    name: 'ТЕСТ 1 master CORS',
+    name: 'ТЕСТ 1 master',
     group: 'Диагностика',
     logo: '',
-    background: '#141414',
     streams: { '1080': 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8' },
-    epg: { title: 'master-плейлист, CORS есть' }
+    epg: { title: 'master: в эмуляторе ошибка 3 — сравните с ТЕСТ 2' }
   },
   {
     id: 'test2',
     num: 92,
-    name: 'ТЕСТ 2 media CORS',
+    name: 'ТЕСТ 2 media',
     group: 'Диагностика',
     logo: '',
-    background: '#141414',
     streams: {
-      '1080': 'https://test-streams.mux.dev/x36xhzz/url_0/193039199_mp4_h264_aac_hd_7.m3u8'
+      '720': 'https://test-streams.mux.dev/x36xhzz/url_0/193039199_mp4_h264_aac_hd_7.m3u8'
     },
-    epg: { title: 'media-плейлист, CORS есть' }
+    epg: { title: 'media-плейлист 720p: в эмуляторе играет' }
   },
   {
     id: 'test3',
     num: 93,
-    name: 'ТЕСТ 3 НТВ без CORS',
+    name: 'ТЕСТ 3 живой HLS',
     group: 'Диагностика',
     logo: '',
-    background: '#141414',
-    streams: { '1080': 'https://cdn.ntv.ru/ntv0_foreign/mono.m3u8' },
-    epg: { title: 'media-плейлист НТВ, CORS нет' }
-  },
-  {
-    id: 'test4',
-    num: 94,
-    name: 'ТЕСТ 4 НТВ офиц.',
-    group: 'Диагностика',
-    logo: '',
-    background: '#141414',
     streams: {
-      '1080': 'https://cdn.ntv.ru/ntv0_foreign/index.m3u8?filter.tracks=v2v1a1l1t1'
+      '720': 'https://demo.unified-streaming.com/k8s/live/stable/scte35.isml/.m3u8'
     },
-    epg: { title: 'официальный адрес из API НТВ' }
-  },
-  {
-    id: 'test5',
-    num: 95,
-    name: 'ТЕСТ 5 НТВ Стиль',
-    group: 'Диагностика',
-    logo: '',
-    background: '#141414',
-    streams: { '1080': 'https://cdn.ntv.ru/th_style/index.m3u8' },
-    epg: { title: 'живой эфир НТВ, другой канал того же CDN' }
-  },
-  {
-    id: 'test6',
-    num: 96,
-    name: 'ТЕСТ 6 чужой live',
-    group: 'Диагностика',
-    logo: '',
-    background: '#141414',
-    streams: {
-      '1080': 'https://demo.unified-streaming.com/k8s/live/stable/scte35.isml/.m3u8'
-    },
-    epg: { title: 'живой HLS с чужого CDN, чистый целиком' }
-  },
-  {
-    id: 'test7',
-    num: 97,
-    name: 'ТЕСТ 7 НТВ без gzip',
-    group: 'Диагностика',
-    logo: '',
-    background: '#141414',
-    streams: {
-      '1080': 'https://cdn.ntv.ru/ntv0_foreign/tracks-v1a1/mono.m3u8?filter.tracks=v1a1'
-    },
-    epg: { title: 'тот же поток НТВ, но копия без сжатия' }
+    epg: { title: 'живой master: в эмуляторе ошибка 4 — не играет' }
   }
 
   /* ---------------------------------------------------------
@@ -240,3 +217,18 @@ window.ORBIT_CHANNELS = [
    при старте попробует загрузить его и добавить каналы к списку выше.
    Пустая строка = выключено. */
 window.ORBIT_DEFAULT_PLAYLIST_URL = '';
+
+/* Необязательный XMLTV EPG. Явный адрес важнее url-tvg из плейлиста.
+   XHR не распаковывает тело .gz — давайте .xml либо адрес компаньона
+   (tools/companion). Пустая строка = брать url-tvg из M3U. */
+window.ORBIT_EPG_URL = '';
+
+/* Необязательный Xtream Codes. url — база панели (http://host:port),
+   логин/пароль — от панели. Каналы добавятся к списку выше, EPG
+   подхватится из xmltv.php. null = выключено. */
+window.ORBIT_XTREAM = null;
+/* window.ORBIT_XTREAM = {
+  url: 'http://192.168.1.50:8080',
+  username: 'user',
+  password: 'pass'
+}; */

@@ -5,9 +5,13 @@
    вызовом (никаких Promise и fetch):
      OrbitLuna.request(uri, params, onData, onFail)    один ответ
      OrbitLuna.subscribe(uri, params, onData, onFail)  поток ответов
-     OrbitLuna.launch(appId, params, onData)           запуск приложения
+     OrbitLuna.launch(appId, params, onData, onFail)   запуск приложения
+     OrbitLuna.getStatus(onData, onFail)               статус сети
    В обычном браузере OrbitLuna.available === false, вызывающий код
    обязан иметь фолбэк (см. app.js -> navigator.onLine).
+
+   Ошибки доставки/разбора приходят в onFail с errorCode: -1 —
+   так же, как в официальной webOSTV.js ServiceRequest.
    ============================================================ */
 
 (function () {
@@ -49,24 +53,36 @@
     }
   }
 
+  /* Синтезированная ошибка: тот же shape, что у ответа luna. */
+  function failure(text) {
+    return { returnValue: false, errorCode: -1, errorText: text };
+  }
+
   var OrbitLuna = {
 
     request: function (uri, params, onData, onFail) {
       if (!bridgeAvailable()) {
-        if (onFail) { onFail({ returnValue: false, errorText: 'no bridge' }); }
+        if (onFail) { onFail(failure('no bridge')); }
         return null;
       }
 
       var bridge = new window.PalmServiceBridge();
       var settled = false;
+      var cancelled = false;
 
       bridge.onservicecallback = function (raw) {
+        if (cancelled || settled) { return; }
         var data = parse(raw);
         settled = true;
-        if (data && data.returnValue === false) {
+        if (!data) {
+          if (onFail) { onFail(failure('bad response')); }
+          safeCancel(bridge);
+          return;
+        }
+        if (data.returnValue === false) {
           if (onFail) { onFail(data); }
         } else if (onData) {
-          onData(data || {});
+          onData(data);
         }
         safeCancel(bridge);
       };
@@ -75,13 +91,16 @@
         bridge.call(uri, JSON.stringify(params || {}));
       } catch (err) {
         swallow(err);
-        if (onFail) { onFail({ returnValue: false, errorText: 'call failed' }); }
+        cancelled = true;
+        safeCancel(bridge);
+        if (onFail) { onFail(failure('call failed')); }
         return null;
       }
 
       return {
         cancel: function () {
           if (settled) { return; }
+          cancelled = true;
           safeCancel(bridge);
         }
       };
@@ -92,22 +111,42 @@
        изменении состояния Wi-Fi/провода. */
     subscribe: function (uri, params, onData, onFail) {
       if (!bridgeAvailable()) {
-        if (onFail) { onFail({ returnValue: false, errorText: 'no bridge' }); }
+        if (onFail) { onFail(failure('no bridge')); }
         return null;
       }
 
-      var body = params || {};
+      /* Клонируем params: вызывающий вправе переиспользовать объект,
+         а замороженный объект не должен ронять вызов. */
+      var body = {};
+      var key;
+      if (params) {
+        for (key in params) {
+          if (Object.prototype.hasOwnProperty.call(params, key)) {
+            body[key] = params[key];
+          }
+        }
+      }
       body.subscribe = true;
 
       var bridge = new window.PalmServiceBridge();
       var got = false;
+      var cancelled = false;
 
       bridge.onservicecallback = function (raw) {
+        if (cancelled) { return; }
         var data = parse(raw);
-        if (!data) { return; }
+        if (!data) {
+          cancelled = true;
+          if (onFail) { onFail(failure('bad response')); }
+          safeCancel(bridge);
+          return;
+        }
         got = true;
         if (data.returnValue === false) {
+          /* отказ в подписке терминален — поток больше не придёт */
+          cancelled = true;
           if (onFail) { onFail(data); }
+          safeCancel(bridge);
           return;
         }
         if (onData) { onData(data); }
@@ -117,26 +156,32 @@
         bridge.call(uri, JSON.stringify(body));
       } catch (err) {
         swallow(err);
-        if (onFail) { onFail({ returnValue: false, errorText: 'call failed' }); }
+        cancelled = true;
+        safeCancel(bridge);
+        if (onFail) { onFail(failure('call failed')); }
         return null;
       }
 
       return {
-        cancel: function () { safeCancel(bridge); },
+        cancel: function () {
+          cancelled = true;
+          safeCancel(bridge);
+        },
         answered: function () { return got; }
       };
     },
 
-    /* Запуск системного приложения. appId передаётся в поле id. */
-    launch: function (appId, params, onData) {
+    /* Запуск системного приложения. appId передаётся в поле id;
+       ошибки идут в onFail, а не в onData. */
+    launch: function (appId, params, onData, onFail) {
       var p = {};
       if (params) { p.params = params; }
       p.id = appId;
       return OrbitLuna.request(
         'luna://com.webos.applicationManager/launch',
         p,
-        function (res) { if (onData) { onData(res); } },
-        function (err) { if (onData) { onData(err); } }
+        onData,
+        onFail
       );
     },
 

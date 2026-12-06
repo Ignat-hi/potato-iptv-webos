@@ -11,10 +11,10 @@
      461                 BACK
      27                  ESC (дубль BACK)
      8                   BACKSPACE (дубль BACK в браузере)
-     415                 PLAY
-     19                  PAUSE
-     179                 PLAY_PAUSE (некоторые прошивки)
-     32                  пробел (браузер)
+     415                 PLAY       -> 'play'
+     19                  PAUSE      -> 'pause'
+     179                 PLAY_PAUSE -> 'togglePlay' (некоторые прошивки)
+     32                  пробел     -> 'togglePlay' (браузер)
      33 / 34             CHANNEL UP / DOWN
      403 / 404 / 405 / 406   красная / зелёная / жёлтая / синяя
      457                 INFO
@@ -34,8 +34,8 @@
     461: 'back',
     27: 'back',
     8: 'back',
-    415: 'togglePlay',
-    19: 'togglePlay',
+    415: 'play',
+    19: 'pause',
     179: 'togglePlay',
     32: 'togglePlay',
     33: 'channelUp',
@@ -58,16 +58,32 @@
     bind: function (handlers) {
       var listener = function (e) {
         var code = e.keyCode || e.which;
+        var tag = e.target && e.target.tagName;
+
+        /* В поле ввода текст принадлежит редактору: BACKSPACE, стрелки
+           редактирования, пробел и цифры не перехватываем, иначе нельзя
+           набрать «Первый HD» или «2x2», а пробел ставит эфир на паузу.
+           DOWN обрабатывает сам обработчик поля (переход к результатам),
+           остальные клавиши (OK, UP, цветные, BACK) идут приложению. */
+        if (tag === 'INPUT' || tag === 'TEXTAREA') {
+          if (code === 8 || code === 37 || code === 39 || code === 32 ||
+              code === 40 || (code >= 48 && code <= 57)) { return; }
+        }
+
         var action = MAP[code];
         if (!action) { return; }
+
+        /* Обработчик ищем ДО preventDefault: клавиша, для которой
+           приложение не зарегистрировало функцию (жёлтая, цифры),
+           не гасится и остаётся системе, как обещает контракт bind(). */
+        var fn = handlers[action];
+        if (typeof fn !== 'function') { return; }
 
         /* гасим встроенную навигацию webOS / прокрутку страницы */
         if (e.preventDefault) { e.preventDefault(); }
         e.returnValue = false;
 
-        var fn = handlers[action];
-        if (typeof fn === 'function') { fn(e); }
-        return false;
+        fn(e);
       };
 
       document.addEventListener('keydown', listener, false);

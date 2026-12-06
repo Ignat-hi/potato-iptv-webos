@@ -1,14 +1,20 @@
 /* ============================================================
-   Orbit IPTV — DOM smoke test (node + jsdom, без зависимостей в проекте)
+   Potato IPTV — DOM smoke test (node + jsdom, без зависимостей в проекте)
 
    Проверяет, что ядро действительно работает, а не «написано»:
-   загрузка всех скриптов, карусель из конфига, экраны, зоны фокуса,
-   переходы пультом, меню качества, тумблер анимаций, mute,
-   карточка «Сигнал потерян» и кнопка «Повторить».
+   загрузка всех скриптов, карусель из конфига, заставка и её guard,
+   экраны, зоны фокуса, переходы пультом, меню качества, тумблер
+   анимаций, mute, карточка «Сигнал потерян», очередь резервов
+   (alt -> mp4 -> стоп), автоскрытие UI, EPG/гид/поиск/избранное/
+   напоминания и архивный баннер.
 
    Запуск:
        npm install jsdom          # один раз, ВНЕ каталога проекта
        node tests/dom.smoke.js [путь-к-jsdom]
+
+   Саботаж (in-memory копия приложения в OS temp, репозиторий не
+   трогается): каждый мутант обязан уронить хотя бы одну проверку.
+       node tests/dom.smoke.js [путь-к-jsdom] --self-test
 
    jsdom берётся из NODE_PATH или из аргумента. В .ipk тесты не попадают
    (см. EXCLUDE_DIRS в tools/build_ipk.py).
@@ -17,6 +23,16 @@
 'use strict';
 
 var path = require('path');
+var fs = require('fs');
+var os = require('os');
+
+var ARGS = process.argv.slice(2);
+var SELF_TEST = ARGS.indexOf('--self-test') >= 0;
+var JSDOM_ARG = '';
+var argIndex;
+for (argIndex = 0; argIndex < ARGS.length; argIndex++) {
+  if (ARGS[argIndex].charAt(0) !== '-') { JSDOM_ARG = ARGS[argIndex]; break; }
+}
 
 var ROOT = path.resolve(__dirname, '..');
 var INDEX = path.join(ROOT, 'index.html');
@@ -28,7 +44,7 @@ function skip(err) {
 
 function loadJsdom() {
   var candidates = [
-    process.argv[2],
+    JSDOM_ARG,
     'jsdom',
     path.join(process.env.TEMP || '/tmp', 'orbit-domtest', 'node_modules', 'jsdom')
   ];
@@ -45,510 +61,1537 @@ function loadJsdom() {
 
 var JSDOM = loadJsdom().JSDOM;
 
-var pass = 0;
-var fail = 0;
+/* ------------------------------------------------------------
+   ожидание условий без фиксированных «магических» пауз
+   ------------------------------------------------------------ */
 
-function ok(name, cond, extra) {
-  if (cond) { pass++; console.log(`PASS ${name}`); }
-  else { fail++; console.log(`FAIL ${name}${extra ? `  -> ${extra}` : ''}`); }
-}
-
-function eq(name, actual, expected) {
-  ok(`${name} == ${JSON.stringify(expected)}`, actual === expected, `got ${JSON.stringify(actual)}`);
-}
-
-function key(win, code) {
-  var ev = new win.KeyboardEvent('keydown', { bubbles: true, cancelable: true });
-  Object.defineProperty(ev, 'keyCode', { value: code });
-  Object.defineProperty(ev, 'which', { value: code });
-  win.document.dispatchEvent(ev);
-}
-
-function hasClass(el, cls) {
-  return !!(el && el.classList && el.classList.contains(cls));
-}
-
-function focusedText(win) {
-  var el = win.document.querySelector('.is-focused');
-  if (!el) { return null; }
-  if (el.getAttribute('data-quality')) { return `q:${el.getAttribute('data-quality')}`; }
-  if (el.getAttribute('data-setting')) { return `s:${el.getAttribute('data-setting')}`; }
-  if (el.getAttribute('data-ch')) { return `c:${el.getAttribute('data-ch')}`; }
-  return el.id || el.className;
-}
-
-JSDOM.fromFile(INDEX, {
-  runScripts: 'dangerously',
-  resources: 'usable',
-  pretendToBeVisual: true,
-  url: `file://${INDEX.replace(/\\/g, '/')}`,
-  beforeParse: function (window) {
-    /* jsdom не умеет играть медиа — ставим управляемые заглушки,
-       чтобы проверить нашу логику, а не декодер */
-    window.HTMLMediaElement.prototype.play = function () { this.__played = true; };
-    window.HTMLMediaElement.prototype.pause = function () { this.__paused = true; };
-    window.HTMLMediaElement.prototype.load = function () {};
-
-    /* у file:// источника localStorage в jsdom непрозрачный (SecurityError),
-       поэтому подсовываем эквивалент в памяти — проверяем НАШ код записи */
-    var usable = true;
-    var mem = {};
-    try { window.localStorage.getItem('probe'); } catch (err) { skip(err); usable = false; }
-    if (!usable) {
-      Object.defineProperty(window, 'localStorage', {
-        configurable: true,
-        value: {
-          getItem: function (k) {
-            return Object.prototype.hasOwnProperty.call(mem, k) ? mem[k] : null;
-          },
-          setItem: function (k, v) { mem[k] = String(v); },
-          removeItem: function (k) { delete mem[k]; }
-        }
-      });
+function waitUntil(predicate, timeoutMs, intervalMs) {
+  return new Promise(function (resolve) {
+    var started = Date.now();
+    var step = intervalMs > 0 ? intervalMs : 25;
+    function tick() {
+      var value = false;
+      try { value = !!predicate(); } catch (err) { skip(err); value = false; }
+      if (value) { resolve(true); return; }
+      if (Date.now() - started >= timeoutMs) { resolve(false); return; }
+      setTimeout(tick, step);
     }
-  }
-}).then(function (dom) {
-  dom.window.addEventListener('load', function () {
-    setTimeout(function () {
-      try { run(dom.window); } catch (err) {
-        fail++;
-        console.log(`FAIL исключение: ${err && err.stack ? err.stack : err}`);
-      }
-      console.log(`\npassed: ${pass}, failed: ${fail}`);
-      console.log(`RESULT: ${fail === 0 ? 'PASS' : 'FAIL'}`);
-      try { dom.window.close(); } catch (err) { skip(err); }
-      process.exit(fail === 0 ? 0 : 1);
-    }, 60);
+    tick();
   });
-}).catch(function (err) {
-  console.error(`не удалось загрузить index.html: ${err}`);
-  process.exit(2);
-});
+}
 
-function run(win) {
+function runSteps(steps) {
+  var index = 0;
+  function next() {
+    if (index >= steps.length) { return Promise.resolve(); }
+    var fn = steps[index];
+    index++;
+    var value;
+    try { value = fn(); } catch (err) { return Promise.reject(err); }
+    return Promise.resolve(value).then(next);
+  }
+  return next();
+}
+
+/* ------------------------------------------------------------
+   счёт и вывод
+   ------------------------------------------------------------ */
+
+function makeSuite(quiet) {
+  return { quiet: !!quiet, passed: 0, failed: 0, checks: 0, failures: [] };
+}
+
+function check(suite, name, condition, extra) {
+  suite.checks++;
+  if (condition) {
+    suite.passed++;
+    if (!suite.quiet) { console.log('PASS ' + name); }
+    return;
+  }
+  suite.failed++;
+  suite.failures.push(name);
+  if (!suite.quiet) {
+    console.log('FAIL ' + name + (extra ? '  -> ' + extra : ''));
+  }
+}
+
+function eq(suite, name, actual, expected) {
+  check(suite, name + ' == ' + JSON.stringify(expected), actual === expected,
+    'got ' + JSON.stringify(actual));
+}
+
+/* ------------------------------------------------------------
+   одна песочница jsdom на прогон
+   ------------------------------------------------------------ */
+
+function closeDom(dom) {
+  if (!dom) { return; }
+  try { dom.window.close(); } catch (err) { skip(err); }
+}
+
+function waitForWindow(win) {
+  return waitUntil(function () {
+    return win.document.readyState === 'complete' &&
+      win.OrbitApp &&
+      typeof win.OrbitApp.channels === 'function' &&
+      win.OrbitApp.channels().length > 0;
+  }, 15000, 25).then(function (ready) {
+    if (!ready) { throw new Error('приложение не загрузилось за 15 с'); }
+  });
+}
+
+function runSuite(options) {
+  var opts = options || {};
+  var suite = makeSuite(opts.quiet);
+  var indexFile = path.join(opts.root || ROOT, 'index.html');
+  var dom = null;
+  var deadlineTimer = null;
+
+  var work = new Promise(function (resolve, reject) {
+    JSDOM.fromFile(indexFile, {
+      runScripts: 'dangerously',
+      resources: 'usable',
+      pretendToBeVisual: true,
+      url: 'file://' + indexFile.replace(/\\/g, '/'),
+      beforeParse: function (window) {
+        /* jsdom не умеет играть медиа — ставим управляемые заглушки,
+           чтобы проверить нашу логику, а не декодер */
+        window.HTMLMediaElement.prototype.play = function () { this.__played = true; };
+        window.HTMLMediaElement.prototype.pause = function () { this.__paused = true; };
+        window.HTMLMediaElement.prototype.load = function () {};
+
+        /* у file:// источника localStorage в jsdom непрозрачный (SecurityError),
+           поэтому подсовываем эквивалент в памяти — проверяем НАШ код записи */
+        var usable = true;
+        var mem = {};
+        try { window.localStorage.getItem('probe'); } catch (err) { skip(err); usable = false; }
+        if (!usable) {
+          Object.defineProperty(window, 'localStorage', {
+            configurable: true,
+            value: {
+              getItem: function (k) {
+                return Object.prototype.hasOwnProperty.call(mem, k) ? mem[k] : null;
+              },
+              setItem: function (k, v) { mem[k] = String(v); },
+              removeItem: function (k) { delete mem[k]; }
+            }
+          });
+        }
+      }
+    }).then(function (loaded) {
+      dom = loaded;
+      return waitForWindow(dom.window);
+    }).then(function () {
+      return runChecks(dom.window, suite);
+    }).then(function () {
+      resolve(suite);
+    }, reject);
+  });
+
+  var deadline = new Promise(function (resolveUnused, reject) {
+    deadlineTimer = setTimeout(function () {
+      reject(new Error('общий таймаут ' + (opts.deadlineMs || 60000) + ' мс'));
+    }, opts.deadlineMs || 60000);
+  });
+
+  return Promise.race([work, deadline]).then(function (result) {
+    clearTimeout(deadlineTimer);
+    closeDom(dom);
+    return result;
+  }, function (error) {
+    clearTimeout(deadlineTimer);
+    closeDom(dom);
+    throw error;
+  });
+}
+
+/* ------------------------------------------------------------
+   сами проверки
+   ------------------------------------------------------------ */
+
+function runChecks(win, suite) {
   var doc = win.document;
+  var APP = win.OrbitApp;
+  var steps = [];
+  var splashSeenAt = 0;
+  var idxDemo1 = -1;
+  var idxDemo2 = -1;
+  var idxDemo3 = -1;
+  var demo1 = null;
+  var demo2 = null;
+  var demo3 = null;
 
-  /* --- 1. модули загрузились --- */
-  ok('js/icons.js загружен', typeof win.OrbitIcons === 'object' && !!win.OrbitIcons.home);
-  ok('js/playlist.js загружен', typeof win.OrbitPlaylist === 'object');
-  ok('js/channels.js загружен', Object.prototype.toString.call(win.ORBIT_CHANNELS) === '[object Array]');
-  ok('js/luna.js загружен', typeof win.OrbitLuna === 'object');
-  ok('js/remote.js загружен', typeof win.OrbitRemote === 'object');
-  ok('js/app.js загружен', typeof win.OrbitApp === 'object');
-  ok('в браузере luna недоступна', win.OrbitLuna.available === false);
-
-  /* --- 2. каналы и карусель построены из конфига --- */
-  eq('каналов в конфиге', win.ORBIT_CHANNELS.length, doc.querySelectorAll('#rail .card').length);
-  ok('в конфиге есть каналы', win.ORBIT_CHANNELS.length > 0, String(win.ORBIT_CHANNELS.length));
-  eq('НТВ первым', win.OrbitApp.channels()[0].name, 'НТВ');
-  eq('номер канала НТВ', win.OrbitApp.channels()[0].num, 1);
-  ok('у НТВ есть логотип', win.OrbitApp.channels()[0].logo === 'assets/logos/ntv.png');
-  ok('у демо-канала логотипа нет', win.OrbitApp.channels()[1].logo === '');
-  ok('карточка без логотипа показывает текст',
-    doc.querySelectorAll('#rail .card .card-txt')[1].textContent === 'DEMO BBB');
-
-  /* --- 3. заставка TV-0 --- */
-  ok('стартует с заставки', hasClass(doc.getElementById('screen-splash'), 'is-active'));
-  ok('на заставке есть маскот', !!doc.querySelector('#splash-mascot-img'));
-  ok('на заставке есть надпись POTATO IPTV',
-    doc.querySelector('.splash-word').textContent === 'POTATO IPTV');
-  key(win, 13);   /* любая клавиша пропускает заставку */
-  ok('после клавиши уходим в плеер', hasClass(doc.getElementById('screen-player'), 'is-active'));
-  ok('заставка скрыта', !hasClass(doc.getElementById('screen-splash'), 'is-active'));
-
-  /* --- 4. зоны фокуса собраны --- */
-  ok('фокус по умолчанию в нижней панели', focusedText(win) === 'ctl-play', focusedText(win));
-  ok('иконка паузы отрисована', !!doc.querySelector('#ctl-play svg'));
-  ok('иконка дома отрисована', !!doc.querySelector('#ctl-home svg'));
-  ok('иконка плейлиста отрисована', !!doc.querySelector('#ctl-list svg'));
-
-  /* --- 5. TV-1: панель каналов --- */
-  key(win, 40);   /* DOWN */
-  ok('DOWN открывает панель каналов', hasClass(doc.getElementById('screen-panel'), 'is-active'));
-
-  /* карусель: короткий ряд должен быть отцентрован, а не прижат влево */
-  var rail = doc.getElementById('rail');
-  var m = /translate3d\((-?\d+)px/.exec(rail.style.transform || '');
-  var cards = win.ORBIT_CHANNELS.length;
-  var totalW = cards * 300 + (cards - 1) * 56;
-  var railFits = totalW <= 1920 - 88 * 2;
-  var railExpected = railFits ? Math.round((1920 - totalW) / 2) : 88;
-  eq('ряд карточек стоит по правилу карусели',
-    m ? parseInt(m[1], 10) : null, railExpected);
-
-  var nameCells = doc.querySelectorAll('#rail .card-txt');
-  ok('длинное имя уменьшает кегль',
-    parseFloat(nameCells[1].style.fontSize) < parseFloat(nameCells[0].style.fontSize),
-    nameCells[0].textContent + '=' + nameCells[0].style.fontSize +
-    ' / ' + nameCells[1].textContent + '=' + nameCells[1].style.fontSize);
-
-  eq('фокус на текущем канале', focusedText(win), 'c:0');
-  ok('кольцо фокуса = класс на карточке', hasClass(doc.querySelectorAll('#rail .card')[0], 'is-focused'));
-
-  key(win, 39);   /* RIGHT */
-  eq('RIGHT двигает карусель', focusedText(win), 'c:1');
-  key(win, 37);   /* LEFT */
-  eq('LEFT двигает карусель назад', focusedText(win), 'c:0');
-  key(win, 39);
-  key(win, 13);   /* OK на второй карточке */
-  ok('OK возвращает в плеер', hasClass(doc.getElementById('screen-player'), 'is-active'));
-  eq('канал переключился', win.OrbitApp.state.channel, 1);
-  eq('баннер показал номер', doc.getElementById('banner-num').textContent, '02');
-  eq('баннер показал название', doc.getElementById('banner-name').textContent, 'DEMO BBB');
-  ok('баннер виден', hasClass(doc.getElementById('banner'), 'is-on'));
-
-  /* --- 6. TV-3: меню качества ---
-     UP из нижней панели ведёт в шапку (бейдж/wi-fi/звук), второй UP —
-     в лоток качества. Так достижимы и шапка, и меню стрелками. */
-  key(win, 38);   /* UP -> шапка */
-  eq('UP ведёт в шапку', focusedText(win), 'badge-quality');
-  key(win, 38);   /* UP -> лоток качества */
-  ok('второй UP открывает лоток качества', hasClass(doc.getElementById('quality-tray'), 'is-on'));
-  eq('фокус на текущем качестве', focusedText(win), 'q:1080');
-  ok('галочка у текущего качества',
-    hasClass(doc.querySelector('#quality-tray .q-pill[data-quality="1080"]'), 'is-current'));
-  ok('у 1080p есть отрисованная галочка',
-    !!doc.querySelector('#quality-tray .q-pill[data-quality="1080"] .q-check svg'));
-
-  key(win, 38);   /* UP -> 720p */
-  eq('UP двигает фокус по пилюлям', focusedText(win), 'q:720');
-  key(win, 13);   /* OK */
-  eq('качество применилось', win.OrbitApp.state.quality, 720);
-  eq('бейдж качества в шапке', doc.getElementById('badge-quality').textContent, '720p');
-  eq('предпочтение сохранено', win.localStorage.getItem('orbit.quality'), '720');
-  ok('лоток закрылся', !hasClass(doc.getElementById('quality-tray'), 'is-on'));
-  ok('галочка переехала на 720p',
-    hasClass(doc.querySelector('#quality-tray .q-pill[data-quality="720"]'), 'is-current'));
-  ok('с 1080p галочка снята',
-    !hasClass(doc.querySelector('#quality-tray .q-pill[data-quality="1080"]'), 'is-current'));
-  ok('фокус вернулся в нижнюю панель', focusedText(win) === 'ctl-play');
-
-  /* --- 7. BACK закрывает слои --- */
-  key(win, 38);            /* в шапку */
-  key(win, 38);            /* открыть качество */
-  key(win, 461);           /* BACK */
-  ok('BACK закрывает меню качества', !hasClass(doc.getElementById('quality-tray'), 'is-on'));
-  key(win, 40);            /* в панель каналов */
-  key(win, 461);           /* BACK -> плеер */
-  ok('BACK из панели ведёт в плеер', hasClass(doc.getElementById('screen-player'), 'is-active'));
-
-  /* --- 8. mute одним действием --- */
-  eq('звук изначально включён', win.OrbitApp.state.muted, false);
-  key(win, 449);
-  eq('MUTE выключил звук', win.OrbitApp.state.muted, true);
-  eq('состояние сохранено', win.localStorage.getItem('orbit.muted'), '1');
-  key(win, 449);
-  eq('MUTE вернул звук', win.OrbitApp.state.muted, false);
-
-  /* --- 9. настройки: анимации вкл/выкл --- */
-  key(win, 406);   /* СИНЯЯ */
-  ok('синяя кнопка открывает настройки', hasClass(doc.getElementById('settings-tray'), 'is-on'));
-  eq('фокус в настройках', focusedText(win), 's:anim');
-  key(win, 13);    /* OK по строке «Анимации» */
-  ok('анимации выключились', win.OrbitApp.state.animations === false);
-  ok('на html появился no-anim', hasClass(doc.documentElement, 'no-anim'));
-  key(win, 13);
-  ok('анимации включились обратно', win.OrbitApp.state.animations === true);
-  key(win, 40);    /* DOWN -> «Качество» */
-  eq('вторая строка вниз = Качество', focusedText(win), 's:quality');
-  key(win, 13);
-  ok('OK на «Качество» открывает лоток качества',
-    hasClass(doc.getElementById('quality-tray'), 'is-on'));
-
-  /* --- 10. ошибка потока и «Повторить» --- */
-  var video = doc.getElementById('video');
-  var errEv = doc.createEvent('Event');
-  errEv.initEvent('error', false, false);
-  video.dispatchEvent(errEv);          /* первая ошибка -> mp4-фолбэк */
-  ok('первая ошибка не показывает карточку (пробуем mp4)',
-    !hasClass(doc.getElementById('error-card'), 'is-on'));
-  win.OrbitApp.state.failing = false;
-  video.dispatchEvent(errEv);          /* вторая ошибка -> «Сигнал потерян» */
-  ok('вторая ошибка показывает карточку', hasClass(doc.getElementById('error-card'), 'is-on'));
-  eq('фокус ушёл на кнопку повтора', focusedText(win), 'btn-retry');
-  key(win, 13);                        /* OK -> повторить */
-  ok('ПОВТОРИТЬ перезапускает поток', !hasClass(doc.getElementById('error-card'), 'is-on'));
-  eq('после повтора фокус вернулся в плеер', focusedText(win), 'ctl-play');
-  key(win, 39);                        /* RIGHT — должны ходить */
-  eq('после повтора стрелки работают', focusedText(win), 'ctl-list');
-  key(win, 37);
-  win.OrbitApp.refresh();
-
-  /* --- 11. Wi-Fi индикатор в браузере --- */
-  ok('Wi-Fi иконка отрисована', !!doc.querySelector('#btn-wifi svg'));
-  ok('Wi-Fi иконка в шапке панели отрисована', !!doc.querySelector('#panel-wifi svg'));
-  ok('у иконки есть подпись состояния', !!doc.getElementById('btn-wifi').getAttribute('title'));
-
-  /* --- 12. спиннер --- */
-  ok('спиннер существует', !!doc.querySelector('#spinner svg'));
-
-  /* --- 13. масштаб сцены под окно --- */
-  ok('сцена 1920x1080 задана', doc.getElementById('stage') !== null);
-
-  /* --- 14. каждая кнопка достижима стрелками ---
-     Систематический обход: из штатного фокуса перебираем ВСЕ упорядоченные
-     пары стрелок (16 вариантов) и записываем, куда попадает фокус.
-     Проверяемое утверждение: любой элемент интерфейса набирается за
-     не более двух нажатий стрелок с обычного места. */
-  var keys = [38, 39, 40, 37];   /* UP RIGHT DOWN LEFT */
-  var visited = {};
-  var playerLeaks = {};
-  var panelLeaks = {};
-
-  /* «Утечка» — кнопка одного экрана получила фокус на другом экране.
-     Проверяем именно текущий экран, а не весь прогон: DOWN с плеера
-     штатно открывает панель, и её кнопки там законны. */
-  function record(seen) {
-    var target = focusedText(win);
-    var screen = win.OrbitApp.state.screen;
-    seen[target] = true;
-    if (screen === 'player' && (target === 'panel-close' || target === 'panel-wifi')) {
-      playerLeaks[target] = true;
-    }
-    if (screen === 'panel' && (target === 'btn-mute' || target === 'badge-quality')) {
-      panelLeaks[target] = true;
-    }
+  function step(fn) { steps.push(fn); }
+  function ok(name, condition, extra) { check(suite, name, condition, extra); }
+  function equal(name, actual, expected) { eq(suite, name, actual, expected); }
+  function $(id) { return doc.getElementById(id); }
+  function hasClass(el, cls) { return !!(el && el.classList && el.classList.contains(cls)); }
+  function pad2(n) {
+    var value = parseInt(n, 10);
+    if (isNaN(value)) { return '00'; }
+    return (value < 10 ? '0' : '') + value;
   }
 
-  /* Обход в глубину на 3 нажатия: 4^3 = 64 маршрута от штатного фокуса. */
-  function walk(reset, seen, depth, trail) {
+  function key(code) {
+    var event = new win.KeyboardEvent('keydown', { bubbles: true, cancelable: true });
+    Object.defineProperty(event, 'keyCode', { value: code });
+    Object.defineProperty(event, 'which', { value: code });
+    doc.dispatchEvent(event);
+  }
+
+  function keyOn(target, code) {
+    var event = new win.KeyboardEvent('keydown', { bubbles: true, cancelable: true });
+    Object.defineProperty(event, 'keyCode', { value: code });
+    Object.defineProperty(event, 'which', { value: code });
+    target.dispatchEvent(event);
+    return event;
+  }
+
+  function focusedText() {
+    var el = doc.querySelector('.is-focused');
+    if (!el) { return null; }
+    if (el.getAttribute('data-quality')) { return 'q:' + el.getAttribute('data-quality'); }
+    if (el.getAttribute('data-setting')) { return 's:' + el.getAttribute('data-setting'); }
+    if (el.getAttribute('data-ch')) { return 'c:' + el.getAttribute('data-ch'); }
+    return el.id || el.className;
+  }
+
+  function channelList() { return APP.channels(); }
+
+  function findChannel(id) {
+    var list = channelList();
     var i;
-    var t;
-    if (depth === 0) {
-      record(seen);
-      return;
+    for (i = 0; i < list.length; i++) {
+      if (list[i].id === id) { return list[i]; }
     }
-    for (i = 0; i < keys.length; i++) {
-      reset();
-      for (t = 0; t < trail.length; t++) { key(win, trail[t]); }
-      record(seen);
-      key(win, keys[i]);
-      walk(reset, seen, depth - 1, trail.concat([keys[i]]));
-    }
+    return null;
   }
 
-  function hasQualityFocus(seen) {
-    var k;
-    for (k in seen) {
-      if (Object.prototype.hasOwnProperty.call(seen, k) && k.indexOf('q:') === 0) { return true; }
+  function indexOfChannel(id) {
+    var list = channelList();
+    var i;
+    for (i = 0; i < list.length; i++) {
+      if (list[i].id === id) { return i; }
+    }
+    return -1;
+  }
+
+  /* заглушка не даёт тесту упасть, если мутация убрала канал:
+     проверки просто станут красными */
+  function channelOrStub(id) {
+    var found = findChannel(id);
+    if (found) { return found; }
+    return { id: id, num: 0, name: '', logo: '', streams: {}, alt: [], mp4: '', epg: null, epgId: '' };
+  }
+
+  function railCards() { return doc.querySelectorAll('#rail .card'); }
+
+  function cardFor(globalIndex) {
+    var cards = railCards();
+    var i;
+    for (i = 0; i < cards.length; i++) {
+      if (cards[i].getAttribute('data-ch') === String(globalIndex)) { return cards[i]; }
+    }
+    return null;
+  }
+
+  function domOrderOfCard(el) {
+    var cards = railCards();
+    var i;
+    for (i = 0; i < cards.length; i++) {
+      if (cards[i] === el) { return i; }
+    }
+    return -1;
+  }
+
+  function rawHasId(id) {
+    var raw = win.ORBIT_CHANNELS || [];
+    var i;
+    for (i = 0; i < raw.length; i++) {
+      if (raw[i] && raw[i].id === id) { return true; }
     }
     return false;
   }
 
-  /* Состав зон — прямой тест фикса. Одного «достижимо хоть как-то» мало:
-     при общих зонах panel-close находился через wrap-around на чужом индексе
-     шапки, хотя на панели его соседи были невидимы. */
-  win.OrbitApp.refresh();
-  var zonesPlayer = win.OrbitApp.zones();
-  eq('на плеере в шапке 2 кнопки (бейдж и звук)', zonesPlayer.header, 2);
-  eq('на плеере в нижней панели 3 кнопки', zonesPlayer.player, 3);
-
-  win.OrbitApp.openPanel();
-  var zonesPanel = win.OrbitApp.zones();
-  eq('на панели в шапке только 1 кнопка (закрыть)', zonesPanel.header, 1);
-  eq('в зоне плеера на панели пусто (экран неактивен)', zonesPanel.player, 0);
-  win.OrbitApp.refresh();
-  win.OrbitApp.state.attempt = 0;
-  win.OrbitApp.state.failing = false;
-
-  walk(function () { win.OrbitApp.refresh(); }, visited, 3, []);
-  ok('стрелками достижима шапка (бейдж)', !!visited['badge-quality'], JSON.stringify(visited));
-  ok('иконка wi-fi не участвует в фокусе шапки', !visited['btn-wifi'], JSON.stringify(visited));
-  ok('стрелками достижим mute', !!visited['btn-mute']);
-  ok('стрелками достижимы кнопки плеера',
-    !!visited['ctl-home'] && !!visited['ctl-list'] && !!visited['ctl-play']);
-  ok('стрелками достижимо меню качества', hasQualityFocus(visited), JSON.stringify(visited));
-  ok('стрелками открывается панель каналов', !!visited['c:0']);
-  ok('на плеер не утекают кнопки панели',
-    !playerLeaks['panel-close'] && !playerLeaks['panel-wifi'], JSON.stringify(playerLeaks));
-
-  var panelVisited = {};
-  walk(function () { win.OrbitApp.openPanel(); }, panelVisited, 2, []);
-  ok('в панели стрелками достижима кнопка настроек',
-    !!panelVisited['btn-settings'], JSON.stringify(panelVisited));
-  ok('в панели стрелками достижимо закрытие', !!panelVisited['panel-close']);
-  ok('в панели иконка wi-fi тоже вне фокуса', !panelVisited['panel-wifi'], JSON.stringify(panelVisited));
-  ok('на панели не утекают кнопки плеера',
-    !panelLeaks['btn-mute'] && !panelLeaks['badge-quality'], JSON.stringify(panelLeaks));
-  win.OrbitApp.refresh();
-
-  /* --- 15. wi-fi — чистый индикатор: клик ничего не делает --- */
-  var toastBefore = doc.getElementById('toast').textContent;
-  var lunaCalls = 0;
-  if (win.OrbitLuna) {
-    win.OrbitLuna.launch = function () { lunaCalls = lunaCalls + 1; };
-    win.OrbitLuna.subscribe = function () { lunaCalls = lunaCalls + 1; };
-  }
-  doc.getElementById('btn-wifi').click();
-  ok('клик по wi-fi не вызывает системные API', lunaCalls === 0, `вызовов: ${lunaCalls}`);
-  ok('клик по wi-fi не показывает никаких сообщений',
-    doc.getElementById('toast').textContent === toastBefore,
-    doc.getElementById('toast').textContent);
-  win.dispatchEvent(new win.Event('offline'));
-  ok('offline переключает индикатор в «нет сети»',
-    doc.getElementById('btn-wifi').getAttribute('title').indexOf('Нет подключения') >= 0,
-    doc.getElementById('btn-wifi').getAttribute('title'));
-  win.dispatchEvent(new win.Event('online'));
-  ok('online возвращает «подключено»',
-    doc.getElementById('btn-wifi').getAttribute('title').indexOf('Подключено') >= 0,
-    doc.getElementById('btn-wifi').getAttribute('title'));
-
-  /* --- 16. автоскрытие: 4 с без событий, любое событие возвращает UI --- */
-  win.OrbitApp.refresh();
-  win.OrbitApp.goPlayer();
-  win.OrbitApp.state.playing = true;
-  win.OrbitApp.state.paused = false;
-  ok('автоскрытие настроено в диапазоне 3–5 с',
-    win.OrbitApp.uiHideMs >= 3000 && win.OrbitApp.uiHideMs <= 5000,
-    String(win.OrbitApp.uiHideMs));
-
-  ok('сторож первого кадра ждёт 40–60 с (у CDN НТВ сегмент 21 с)',
-    win.OrbitApp.watchdogMs >= 40000 && win.OrbitApp.watchdogMs <= 60000,
-    String(win.OrbitApp.watchdogMs));
-  win.OrbitApp.state.playing = false;
-  win.OrbitApp.showUi();
-  var dogBefore = win.OrbitApp.state.timers.watchdog;
-  var aliveEv = doc.createEvent('Event');
-  aliveEv.initEvent('progress', false, false);
-  doc.getElementById('video').dispatchEvent(aliveEv);
-  ok('прогресс загрузки продлевает ожидание кадра',
-    win.OrbitApp.state.timers.watchdog !== dogBefore,
-    `${dogBefore} -> ${win.OrbitApp.state.timers.watchdog}`);
-  win.OrbitApp.state.playing = true;
-
-  win.OrbitApp.showUi();
-  ok('во время просмотра таймер скрытия взведён', !!win.OrbitApp.state.timers.ui);
-
-  var timerBefore = win.OrbitApp.state.timers.ui;
-  var moveEv = doc.createEvent('Event');
-  moveEv.initEvent('mousemove', false, false);
-  doc.dispatchEvent(moveEv);
-  ok('движение мыши перевзводит таймер',
-    win.OrbitApp.state.timers.ui !== timerBefore,
-    `${timerBefore} -> ${win.OrbitApp.state.timers.ui}`);
-
-  win.OrbitApp.hideUi();
-  ok('интерфейс скрылся во время просмотра', hasClass(doc.getElementById('stage'), 'ui-off'));
-  key(win, 38);   /* UP — экран не меняется, виден только эффект показа UI */
-  ok('клавиша пульта возвращает интерфейс',
-    !hasClass(doc.getElementById('stage'), 'ui-off'));
-
-  /* фокус теперь в шапке — возвращаем его в плеер, чтобы DOWN логично открыл панель */
-  win.OrbitApp.goPlayer();
-  win.OrbitApp.state.playing = true;
-  win.OrbitApp.state.paused = false;
-  win.OrbitApp.hideUi();
-  ok('перед DOWN интерфейс снова скрыт',
-    hasClass(doc.getElementById('stage'), 'ui-off'));
-  key(win, 40);   /* DOWN — клавиша и показывает UI, и работает */
-  ok('и сразу работает как обычная (открывает панель)',
-    hasClass(doc.getElementById('screen-panel'), 'is-active'));
-  ok('панель открылась уже с видимым интерфейсом',
-    !hasClass(doc.getElementById('stage'), 'ui-off'));
-  key(win, 461);  /* BACK — назад в плеер */
-  win.OrbitApp.refresh();
-  win.OrbitApp.state.playing = true;
-  win.OrbitApp.state.paused = false;
-
-  win.OrbitApp.hideUi();
-  ok('перед проверкой паузы UI снова скрыт', hasClass(doc.getElementById('stage'), 'ui-off'));
-  win.OrbitApp.state.paused = true;
-  win.OrbitApp.showUi();
-  ok('на паузе интерфейс не прячется', !hasClass(doc.getElementById('stage'), 'ui-off'));
-  win.OrbitApp.hideUi();
-  ok('и остаётся видимым даже без событий', !hasClass(doc.getElementById('stage'), 'ui-off'));
-  win.OrbitApp.state.paused = false;
-  win.OrbitApp.state.paused = false;
-
-  /* --- 17. НТВ: master-плейлист и никакого gzip (иначе SRC_NOT_SUPPORTED) --- */
-  var ntv = win.OrbitApp.channels()[0];
-  var ntvKeys = [];
-  var nk;
-  for (nk in ntv.streams) {
-    if (Object.prototype.hasOwnProperty.call(ntv.streams, nk)) { ntvKeys.push(nk); }
-  }
-  ok('НТВ: объявлено одно качество (остальные не врут)',
-    ntvKeys.length === 1 && ntvKeys[0] === '720', JSON.stringify(ntv.streams));
-  ok('НТВ: резервные потоки заданы', ntv.alt && ntv.alt.length === 3, JSON.stringify(ntv.alt));
-  ok('НТВ: основной поток — master index.m3u8 из API',
-    ntv.streams['720'] === 'https://cdn.ntv.ru/ntv0_foreign/index.m3u8', ntv.streams['720']);
-
-  var ntvUrls = [ntv.streams['720']].concat(ntv.alt);
-  var gz;
-  var rawVariant = '';
-  for (gz = 0; gz < ntvUrls.length; gz++) {
-    /* вариант tracks-v* допустим только вместе с filter.tracks:
-       без параметра сервер отдаёт его в gzip */
-    if (ntvUrls[gz].indexOf('tracks-v') >= 0 &&
-        ntvUrls[gz].indexOf('filter.tracks=') < 0) {
-      rawVariant = ntvUrls[gz];
+  function countNtvReferences() {
+    var list = channelList();
+    var total = 0;
+    var i, k;
+    for (i = 0; i < list.length; i++) {
+      for (k in list[i].streams) {
+        if (Object.prototype.hasOwnProperty.call(list[i].streams, k) &&
+            String(list[i].streams[k]).indexOf('ntv.ru') >= 0) {
+          total++;
+        }
+      }
+      if (String(list[i].mp4).indexOf('ntv.ru') >= 0) { total++; }
+      if (list[i].alt) {
+        for (k = 0; k < list[i].alt.length; k++) {
+          if (String(list[i].alt[k]).indexOf('ntv.ru') >= 0) { total++; }
+        }
+      }
     }
+    return total;
   }
-  ok('НТВ не берёт tracks-v* без filter.tracks (сервер отдаёт его в gzip)',
-    rawVariant === '', rawVariant);
-  ok('НТВ: первый резерв — тот же поток без параметров',
-    ntv.alt[0] === 'https://cdn.ntv.ru/ntv0_foreign/mono.m3u8', ntv.alt[0]);
-  ok('НТВ — master, а не media-плейлист',
-    /\/index\.m3u8$/.test(ntv.streams['720']), ntv.streams['720']);
-  ok('НТВ идёт по https', ntv.streams['720'].indexOf('https://') === 0, ntv.streams['720']);
 
-  /* --- 18. резервный CDN реально включается при ошибке потока --- */
-  win.OrbitApp.selectChannel(0);          /* НТВ: mp4 нет, alt есть */
-  var v2 = doc.getElementById('video');
-  v2.src = ntv.streams['720'];
-  win.OrbitApp.state.attempt = 0;
-  win.OrbitApp.state.failing = false;
-  var errEv2 = doc.createEvent('Event');
-  errEv2.initEvent('error', false, false);
-  v2.dispatchEvent(errEv2);
-  ok('ошибка основного потока переводит на резервный CDN',
-    String(v2.src) === ntv.alt[0], String(v2.src));
-  ok('на резерве карточка ошибки не показывается',
-    !hasClass(doc.getElementById('error-card'), 'is-on'));
-  /* второй отказ сразу, но уже на резервном URL: дебаунс не должен его съесть.
-     Состояние S.failing здесь НЕ сбрасываем — иначе тест не видит дебаунс вообще. */
-  var att0 = ntv.alt.length;            /* как будто все резервы уже перебраны */
-  win.OrbitApp.state.attempt = att0;
-  v2.dispatchEvent(errEv2);
-  ok('быстрый отказ резерва не глушится дебаунсом',
-    win.OrbitApp.state.attempt === att0 + 1,
-    `attempt ${att0} -> ${win.OrbitApp.state.attempt}`);
-  ok('резервы кончились — показываем «сигнал потерян»',
-    hasClass(doc.getElementById('error-card'), 'is-on'));
+  function fireVideoError(video) {
+    var event = doc.createEvent('Event');
+    event.initEvent('error', false, false);
+    video.dispatchEvent(event);
+  }
 
-  /* Диагностика в карточке: без неё на телевизоре не отличить
-     «сеть не дошла» от «формат не понят». */
-  Object.defineProperty(v2, 'error', { value: { code: 4 }, configurable: true });
-  win.OrbitApp.state.failing = false;
-  win.OrbitApp.state.failUrl = '';
-  win.OrbitApp.state.attempt = att0;
-  v2.dispatchEvent(errEv2);
-  var tech = doc.getElementById('err-tech').textContent;
-  ok('в карточке ошибки виден код медиастека',
-    tech.indexOf('MEDIA_ERR_SRC_NOT_SUPPORTED') >= 0, tech);
-  ok('в карточке ошибки виден хост потока', tech.indexOf('cdn') >= 0, tech);
-  win.OrbitApp.retry();
-  win.OrbitApp.refresh();
+  function focusedGuideCell() {
+    return doc.querySelector('#guide-root .guide-cell.is-focused');
+  }
+
+  function cellMark(el) {
+    if (!el) { return ''; }
+    return 'r' + el.getAttribute('data-row') + 'c' + el.getAttribute('data-col') +
+      '@' + el.getAttribute('data-channel');
+  }
+
+  /* --- 1. модули загрузились --- */
+  step(function () {
+    ok('js/icons.js загружен', typeof win.OrbitIcons === 'object' && !!win.OrbitIcons.home);
+    ok('js/playlist.js загружен', typeof win.OrbitPlaylist === 'object');
+    ok('js/epg.js загружен', typeof win.OrbitEpg === 'object');
+    ok('js/catchup.js загружен', typeof win.OrbitCatchup === 'object');
+    ok('js/epglive.js загружен', typeof win.OrbitEpgLive === 'object');
+    ok('js/xtream.js загружен', typeof win.OrbitXtream === 'object');
+    ok('js/search.js загружен', typeof win.OrbitSearch === 'object');
+    ok('js/favorites.js загружен', typeof win.OrbitFavorites === 'object');
+    ok('js/reminders.js загружен', typeof win.OrbitReminders === 'object');
+    ok('js/guide.js загружен', typeof win.OrbitGuide === 'object');
+    ok('js/channels.js загружен',
+      Object.prototype.toString.call(win.ORBIT_CHANNELS) === '[object Array]');
+    ok('js/luna.js загружен', typeof win.OrbitLuna === 'object');
+    ok('js/remote.js загружен', typeof win.OrbitRemote === 'object');
+    ok('js/app.js загружен', typeof APP === 'object');
+    ok('в браузере luna недоступна', win.OrbitLuna.available === false);
+  });
+
+  /* --- 2. состав каналов: ищем по id, никаких индексов и НТВ --- */
+  step(function () {
+    var raw = win.ORBIT_CHANNELS || [];
+    var list = channelList();
+    var expected = ['demo1', 'demo2', 'demo3', 'test1', 'test2', 'test3'];
+    var i;
+
+    equal('каналов в конфиге', raw.length, list.length);
+    ok('в конфиге есть каналы', list.length > 0, String(list.length));
+    for (i = 0; i < expected.length; i++) {
+      ok('канал ' + expected[i] + ' есть', !!findChannel(expected[i]));
+    }
+    ok('НТВ отсутствует в конфиге', !findChannel('ntv') && !rawHasId('ntv'));
+    ok('ни один поток не ссылается на ntv.ru', countNtvReferences() === 0,
+      String(countNtvReferences()));
+    equal('карточек в карусели', railCards().length, list.length);
+
+    var textOk = true;
+    var cleanFallbackOk = true;
+    var logoOk = true;
+    var badCard = '';
+    var card, txt, img;
+    for (i = 0; i < list.length; i++) {
+      card = cardFor(i);
+      if (!card) { badCard = list[i].id; textOk = false; continue; }
+      txt = card.querySelector('.card-txt');
+      img = card.querySelector('img.card-logo');
+      if (list[i].logo === '') {
+        if (!txt || txt.textContent !== list[i].name) {
+          textOk = false;
+          badCard = list[i].id + ':' + (txt ? txt.textContent : 'нет .card-txt');
+        }
+        if (img) { cleanFallbackOk = false; }
+      } else {
+        logoOk = false;
+      }
+    }
+    ok('карточки без логотипа показывают название', textOk, badCard);
+    ok('у карточек без логотипа нет пустого img', cleanFallbackOk);
+    ok('в текущем конфиге нет логотипов (демо и диагностика)', logoOk);
+    ok('карточка НТВ не построена', !doc.querySelector('#rail .card-txt') ||
+      doc.querySelector('#rail').textContent.indexOf('НТВ') < 0);
+
+    var numbers = { demo1: 1, demo2: 2, demo3: 3, test1: 91, test2: 92, test3: 93 };
+    var id;
+    for (id in numbers) {
+      if (Object.prototype.hasOwnProperty.call(numbers, id) && findChannel(id)) {
+        equal('номер канала ' + id, findChannel(id).num, numbers[id]);
+      }
+    }
+
+    /* конфиг потоков: демо — media-плейлисты, тесты — master/media/live */
+    demo1 = channelOrStub('demo1');
+    demo2 = channelOrStub('demo2');
+    demo3 = channelOrStub('demo3');
+    idxDemo1 = indexOfChannel('demo1');
+    idxDemo2 = indexOfChannel('demo2');
+    idxDemo3 = indexOfChannel('demo3');
+
+    var demo1Stream = String(demo1.streams['720'] || '');
+    ok('demo1: поток 720 задан', demo1Stream.length > 0);
+    ok('demo1: основной — media-плейлист, а не master',
+      demo1Stream.indexOf('/url_0/') >= 0 && demo1Stream.indexOf('/x36xhzz.m3u8') < 0,
+      demo1Stream);
+    ok('demo1: поток по https', demo1Stream.indexOf('https://') === 0, demo1Stream);
+
+    var test1 = channelOrStub('test1');
+    var test2 = channelOrStub('test2');
+    var test3 = channelOrStub('test3');
+    var test1Url = String(test1.streams['1080'] || '');
+    var test2Url = String(test2.streams['720'] || '');
+    var test3Url = String(test3.streams['720'] || '');
+    ok('test1: master-плейлист с ошибкой 3',
+      test1Url.indexOf('/x36xhzz.m3u8') >= 0 && test1Url.indexOf('/url_0/') < 0, test1Url);
+    ok('test2: media-плейлист (играет)',
+      test2Url.indexOf('/url_0/') >= 0, test2Url);
+    ok('test3: живой HLS с чужого CDN',
+      test3Url.indexOf('demo.unified-streaming.com') >= 0, test3Url);
+    var httpsOnly = true;
+    var urlSample = '';
+    var j, k2;
+    var all = channelList();
+    var urls;
+    for (j = 0; j < all.length; j++) {
+      urls = [];
+      for (k2 in all[j].streams) {
+        if (Object.prototype.hasOwnProperty.call(all[j].streams, k2)) {
+          urls.push(all[j].streams[k2]);
+        }
+      }
+      if (all[j].alt) { urls = urls.concat(all[j].alt); }
+      if (all[j].mp4) { urls.push(all[j].mp4); }
+      for (k2 = 0; k2 < urls.length; k2++) {
+        if (urls[k2] && String(urls[k2]).indexOf('https://') !== 0) {
+          httpsOnly = false;
+          urlSample = String(urls[k2]);
+        }
+      }
+    }
+    ok('все адреса потоков идут по https', httpsOnly, urlSample);
+
+    /* очередь резервов проходит ВСЕ alt по порядку, затем mp4, затем стоп */
+    var fb = APP.fallbackFor;
+    var first = fb(demo1, 1);
+    ok('demo1: первый резерв — mp4 (alt пуст)',
+      !!first && first.url === demo1.mp4 && !!demo1.mp4, first ? first.url : 'null');
+    ok('demo1: после mp4 очередь кончилась', fb(demo1, 2) === null,
+      String(fb(demo1, 2)));
+    var synth = { alt: ['a', 'b'], mp4: 'https://example.com/f.mp4' };
+    equal('синтетика: alt[0]', fb(synth, 1) ? fb(synth, 1).url : null, 'a');
+    equal('синтетика: alt[1]', fb(synth, 2) ? fb(synth, 2).url : null, 'b');
+    equal('синтетика: mp4 после всех alt',
+      fb(synth, 3) ? fb(synth, 3).url : null, 'https://example.com/f.mp4');
+    ok('синтетика: очередь кончилась', fb(synth, 4) === null);
+    ok('после alt без mp4 — стоп', fb({ alt: ['a'], mp4: '' }, 2) === null);
+  });
+
+  /* --- 3. заставка TV-0: показ, автопереход, guard действий --- */
+  step(function () {
+    ok('стартует с заставки', hasClass($('screen-splash'), 'is-active'));
+    ok('на заставке есть маскот', !!doc.querySelector('#splash-mascot-img'));
+    var word = doc.querySelector('.splash-word');
+    equal('на заставке надпись POTATO IPTV', word ? word.textContent : null, 'POTATO IPTV');
+    splashSeenAt = Date.now();
+  });
+
+  step(function () {
+    return waitUntil(function () {
+      return APP.state.screen === 'player' && hasClass($('screen-player'), 'is-active');
+    }, 5000, 25).then(function (advanced) {
+      var elapsed = Date.now() - splashSeenAt;
+      ok('заставка сама уходит в плеер без клавиши', advanced, 'elapsed=' + elapsed);
+      ok('автопереход занимает около 1900 мс',
+        advanced && elapsed >= 800 && elapsed <= 4500, 'elapsed=' + elapsed);
+      ok('заставка скрыта', !hasClass($('screen-splash'), 'is-active'));
+    });
+  });
+
+  step(function () {
+    var searchBefore = APP.state.searchOpen;
+    APP.state.screen = 'splash';
+    key(403);   /* RED */
+    ok('на заставке RED не открывает поиск', APP.state.searchOpen === searchBefore,
+      'searchOpen=' + APP.state.searchOpen);
+    ok('RED на заставке только пропускает её', APP.state.screen === 'player',
+      APP.state.screen);
+
+    APP.state.screen = 'splash';
+    key(457);   /* INFO */
+    ok('на заставке INFO не открывает гид', APP.state.guideOpen === false,
+      'guideOpen=' + APP.state.guideOpen);
+    ok('INFO на заставке только пропускает её', APP.state.screen === 'player',
+      APP.state.screen);
+
+    APP.state.screen = 'splash';
+    var pausedBefore = APP.state.paused;
+    var playingBefore = APP.state.playing;
+    key(32);    /* SPACE -> togglePlay */
+    ok('на заставке SPACE не ставит паузу', APP.state.paused === pausedBefore,
+      'paused=' + APP.state.paused);
+    ok('на заставке SPACE не трогает playing', APP.state.playing === playingBefore,
+      'playing=' + APP.state.playing);
+    ok('SPACE на заставке только пропускает её', APP.state.screen === 'player',
+      APP.state.screen);
+
+    APP.state.screen = 'splash';
+    var channelBefore = APP.state.channel;
+    key(33);    /* CH+ */
+    ok('на заставке CH+ не переключает канал', APP.state.channel === channelBefore,
+      'channel=' + APP.state.channel);
+    ok('CH+ на заставке только пропускает её', APP.state.screen === 'player',
+      APP.state.screen);
+
+    if (APP.state.searchOpen) { APP.closeSearch(); }
+    if (APP.state.guideOpen) { APP.closeGuide(); }
+    APP.goPlayer();
+  });
+
+  /* --- 4. зоны фокуса и масштаб сцены --- */
+  step(function () {
+    APP.goPlayer();
+    equal('фокус по умолчанию в нижней панели', focusedText(), 'ctl-play');
+    ok('иконка паузы отрисована', !!doc.querySelector('#ctl-play svg'));
+    ok('иконка дома отрисована', !!doc.querySelector('#ctl-home svg'));
+    ok('иконка плейлиста отрисована', !!doc.querySelector('#ctl-list svg'));
+    ok('спиннер существует', !!doc.querySelector('#spinner svg'));
+
+    var stage = $('stage');
+    ok('сцена 1920x1080 задана', !!stage);
+    var scale = Math.min(win.innerWidth / 1920, win.innerHeight / 1080);
+    if (Math.abs(scale - 1) < 0.002) {
+      equal('сцена 1:1 без transform', stage.style.transform, '');
+    } else {
+      ok('сцена масштабируется под окно',
+        String(stage.style.transform).indexOf('scale(') === 0, stage.style.transform);
+      ok('сцена центрируется отступом',
+        /px$/.test(String(stage.style.left) || ''), stage.style.left);
+    }
+  });
+
+  /* --- 5. TV-1: панель каналов и карусель --- */
+  step(function () {
+    APP.goPlayer();
+    key(40);   /* DOWN */
+    ok('DOWN открывает панель каналов', hasClass($('screen-panel'), 'is-active'));
+
+    var rail = $('rail');
+    var match = /translate3d\((-?\d+)px/.exec(rail.style.transform || '');
+    var cards = channelList().length;
+    var totalW = cards * 300 + (cards - 1) * 56;
+    var railFits = totalW <= 1920 - 88 * 2;
+    var railExpected = railFits ? Math.round((1920 - totalW) / 2) : 88;
+    equal('ряд карточек стоит по правилу карусели',
+      match ? parseInt(match[1], 10) : null, railExpected);
+
+    var demo1Card = cardFor(idxDemo1);
+    var demo2Card = cardFor(idxDemo2);
+    var size1 = demo1Card && demo1Card.querySelector('.card-txt') ?
+      parseFloat(demo1Card.querySelector('.card-txt').style.fontSize) : NaN;
+    var size2 = demo2Card && demo2Card.querySelector('.card-txt') ?
+      parseFloat(demo2Card.querySelector('.card-txt').style.fontSize) : NaN;
+    ok('длинное имя уменьшает кегль', size1 > size2,
+      (demo1 ? demo1.name : '?') + '=' + size1 + ' / ' +
+      (demo2 ? demo2.name : '?') + '=' + size2);
+
+    equal('фокус на текущем канале', focusedText(), 'c:' + idxDemo1);
+    var focusedCard = doc.querySelector('#rail .card.is-focused');
+    ok('кольцо фокуса = класс на карточке',
+      !!focusedCard && focusedCard.getAttribute('data-ch') === String(idxDemo1));
+
+    key(39);   /* RIGHT */
+    equal('RIGHT двигает карусель', focusedText(), 'c:' + (idxDemo1 + 1));
+    key(37);   /* LEFT */
+    equal('LEFT двигает карусель назад', focusedText(), 'c:' + idxDemo1);
+    key(39);
+    key(13);   /* OK на второй карточке */
+    ok('OK возвращает в плеер', hasClass($('screen-player'), 'is-active'));
+    equal('канал переключился по data-ch', APP.state.channel, idxDemo1 + 1);
+    equal('баннер показал номер', $('banner-num').textContent, pad2(demo2.num));
+    equal('баннер показал название', $('banner-name').textContent, demo2.name);
+    ok('баннер виден', hasClass($('banner'), 'is-on'));
+  });
+
+  /* --- 6. TV-3: меню качества --- */
+  step(function () {
+    equal('качество по умолчанию', APP.state.quality, 1080);
+    key(38);   /* UP -> шапка */
+    equal('UP ведёт в шапку', focusedText(), 'badge-quality');
+    key(38);   /* UP -> лоток качества */
+    ok('второй UP открывает лоток качества', hasClass($('quality-tray'), 'is-on'));
+    equal('фокус на текущем качестве', focusedText(), 'q:1080');
+    ok('галочка у текущего качества',
+      hasClass(doc.querySelector('#quality-tray .q-pill[data-quality="1080"]'), 'is-current'));
+    ok('у 1080p есть отрисованная галочка',
+      !!doc.querySelector('#quality-tray .q-pill[data-quality="1080"] .q-check svg'));
+    ok('480p помечено недоступным для текущего канала',
+      hasClass(doc.querySelector('#quality-tray .q-pill[data-quality="480"]'), 'is-off'));
+    ok('720p доступно и не помечено is-off',
+      !hasClass(doc.querySelector('#quality-tray .q-pill[data-quality="720"]'), 'is-off'));
+
+    key(38);   /* UP -> 720p */
+    equal('UP двигает фокус по пилюлям', focusedText(), 'q:720');
+    key(13);   /* OK */
+    equal('качество применилось', APP.state.quality, 720);
+    equal('бейдж качества в шапке', $('badge-quality').textContent, '720p');
+    equal('предпочтение сохранено', win.localStorage.getItem('orbit.quality'), '720');
+    ok('лоток закрылся', !hasClass($('quality-tray'), 'is-on'));
+    ok('галочка переехала на 720p',
+      hasClass(doc.querySelector('#quality-tray .q-pill[data-quality="720"]'), 'is-current'));
+    ok('с 1080p галочка снята',
+      !hasClass(doc.querySelector('#quality-tray .q-pill[data-quality="1080"]'), 'is-current'));
+    equal('фокус вернулся в нижнюю панель', focusedText(), 'ctl-play');
+  });
+
+  /* --- 7. BACK закрывает слои --- */
+  step(function () {
+    key(38);            /* в шапку */
+    key(38);            /* открыть качество */
+    key(461);           /* BACK */
+    ok('BACK закрывает меню качества', !hasClass($('quality-tray'), 'is-on'));
+    key(40);            /* в панель каналов */
+    key(461);           /* BACK -> плеер */
+    ok('BACK из панели ведёт в плеер', hasClass($('screen-player'), 'is-active'));
+  });
+
+  /* --- 8. mute одним действием --- */
+  step(function () {
+    equal('звук изначально включён', APP.state.muted, false);
+    key(449);
+    equal('MUTE выключил звук', APP.state.muted, true);
+    equal('состояние сохранено', win.localStorage.getItem('orbit.muted'), '1');
+    key(449);
+    equal('MUTE вернул звук', APP.state.muted, false);
+  });
+
+  /* --- 9. настройки: анимации и качество --- */
+  step(function () {
+    key(406);   /* СИНЯЯ */
+    ok('синяя кнопка открывает настройки', hasClass($('settings-tray'), 'is-on'));
+    equal('фокус в настройках', focusedText(), 's:anim');
+    key(13);    /* OK по строке «Анимации» */
+    ok('анимации выключились', APP.state.animations === false);
+    ok('на html появился no-anim', hasClass(doc.documentElement, 'no-anim'));
+    key(13);
+    ok('анимации включились обратно', APP.state.animations === true);
+    key(40);    /* DOWN -> «Качество» */
+    equal('вторая строка вниз = Качество', focusedText(), 's:quality');
+    key(13);
+    ok('OK на «Качество» открывает лоток качества',
+      hasClass($('quality-tray'), 'is-on'));
+    ok('фокус в лотке, а не на мёртвой зоне',
+      String(focusedText()).indexOf('q:') === 0, focusedText());
+    key(461);   /* закрыть лоток */
+    ok('BACK закрывает лоток после настроек', !hasClass($('quality-tray'), 'is-on'));
+    equal('фокус вернулся в плеер', focusedText(), 'ctl-play');
+  });
+
+  /* --- 10. play/pause: togglePlay пишет S.paused, а не S.playing --- */
+  step(function () {
+    APP.goPlayer();
+    APP.state.playing = true;
+    APP.state.paused = false;
+    var btn = $('ctl-play');
+    equal('перед OK фокус на кнопке play', focusedText(), 'ctl-play');
+
+    key(13);   /* OK -> пауза */
+    equal('OK ставит паузу в S.paused', APP.state.paused, true);
+    equal('OK не сбрасывает S.playing', APP.state.playing, true);
+    equal('aria-label переключился на «Плей»',
+      btn ? btn.getAttribute('aria-label') : null, 'Плей');
+    equal('тост паузы', $('toast').textContent, 'Пауза');
+    ok('иконка play отрисована', !!btn && !!btn.querySelector('svg'));
+
+    key(13);   /* OK -> плей */
+    equal('повторный OK снимает паузу', APP.state.paused, false);
+    equal('S.playing по-прежнему true', APP.state.playing, true);
+    equal('aria-label вернулся на «Пауза»',
+      btn ? btn.getAttribute('aria-label') : null, 'Пауза');
+    equal('тост плея', $('toast').textContent, 'Плей');
+
+    key(32);   /* SPACE -> togglePlay */
+    equal('SPACE ставит паузу', APP.state.paused, true);
+    equal('SPACE не трогает S.playing', APP.state.playing, true);
+    key(32);
+    equal('SPACE снимает паузу', APP.state.paused, false);
+  });
+
+  /* --- 11. автоскрытие: реальный путь playing -> armUiHide -> UI_HIDE_MS --- */
+  step(function () {
+    return new Promise(function (resolve) {
+      APP.goPlayer();
+      APP.state.playing = true;
+      APP.state.paused = false;
+      var stage = $('stage');
+      var realTimeout = win.setTimeout;
+      /* ускоряем только таймер автоскрытия: остальные сроки не трогаем */
+      win.setTimeout = function (callback, delay) {
+        var extra = [];
+        var i;
+        for (i = 2; i < arguments.length; i++) { extra.push(arguments[i]); }
+        var actual = delay === APP.uiHideMs ? 30 : delay;
+        return realTimeout.apply(win, [callback, actual].concat(extra));
+      };
+      APP.showUi();
+      waitUntil(function () { return hasClass(stage, 'ui-off'); }, 1500, 20)
+        .then(function (hidden) {
+          win.setTimeout = realTimeout;
+          ok('автоскрытие срабатывает по реальному таймеру UI_HIDE_MS', hidden,
+            'uiHideMs=' + APP.uiHideMs);
+          ok('состояние uiHidden выставлено', APP.state.uiHidden === true);
+          key(38);   /* клавиша возвращает интерфейс */
+          ok('клавиша пульта возвращает интерфейс', !hasClass(stage, 'ui-off'));
+          ok('uiHidden снят', APP.state.uiHidden === false);
+          resolve();
+        });
+    });
+  });
+
+  /* --- 12. Wi-Fi — чистый индикатор: клик не идёт в luna --- */
+  step(function () {
+    APP.goPlayer();
+    var luna = win.OrbitLuna;
+    var calls = { request: 0, subscribe: 0, launch: 0 };
+    var originals = {
+      request: luna.request,
+      subscribe: luna.subscribe,
+      launch: luna.launch
+    };
+    function wrap(name) {
+      luna[name] = function () {
+        calls[name] = calls[name] + 1;
+        return originals[name].apply(luna, arguments);
+      };
+    }
+    wrap('request');
+    wrap('subscribe');
+    wrap('launch');
+
+    var bridgeCount = 0;
+    var originalBridge = win.PalmServiceBridge;
+    win.PalmServiceBridge = function () { bridgeCount = bridgeCount + 1; };
+
+    var toastBefore = $('toast').textContent;
+    $('btn-wifi').click();
+    ok('клик по wi-fi не вызывает luna.request', calls.request === 0,
+      'request=' + calls.request);
+    ok('клик по wi-fi не вызывает luna.subscribe', calls.subscribe === 0,
+      'subscribe=' + calls.subscribe);
+    ok('клик по wi-fi не запускает приложение через luna', calls.launch === 0,
+      'launch=' + calls.launch);
+    ok('клик по wi-fi не поднимает PalmServiceBridge', bridgeCount === 0,
+      'bridge=' + bridgeCount);
+    ok('клик по wi-fi не показывает сообщений', $('toast').textContent === toastBefore,
+      $('toast').textContent);
+
+    luna.request = originals.request;
+    luna.subscribe = originals.subscribe;
+    luna.launch = originals.launch;
+    win.PalmServiceBridge = originalBridge;
+
+    ok('Wi-Fi иконка отрисована', !!doc.querySelector('#btn-wifi svg'));
+    ok('Wi-Fi иконка в шапке панели отрисована', !!doc.querySelector('#panel-wifi svg'));
+    ok('у иконки есть подпись состояния', !!$('btn-wifi').getAttribute('title'));
+
+    win.dispatchEvent(new win.Event('offline'));
+    ok('offline переключает индикатор в «нет сети»',
+      String($('btn-wifi').getAttribute('title')).indexOf('Нет подключения') >= 0,
+      $('btn-wifi').getAttribute('title'));
+    win.dispatchEvent(new win.Event('online'));
+    ok('online возвращает «подключено»',
+      String($('btn-wifi').getAttribute('title')).indexOf('Подключено') >= 0,
+      $('btn-wifi').getAttribute('title'));
+  });
+
+  /* --- 13. каждая кнопка достижима стрелками --- */
+  step(function () {
+    var keys = [38, 39, 40, 37];   /* UP RIGHT DOWN LEFT */
+    var visited = {};
+    var playerLeaks = {};
+    var panelLeaks = {};
+    var stepsWalk = [];
+
+    function record(seen) {
+      var target = focusedText();
+      var screen = APP.state.screen;
+      seen[target] = true;
+      if (screen === 'player' && (target === 'panel-close' || target === 'panel-wifi')) {
+        playerLeaks[target] = true;
+      }
+      if (screen === 'panel' && (target === 'btn-mute' || target === 'badge-quality')) {
+        panelLeaks[target] = true;
+      }
+    }
+
+    function walk(reset, seen, depth, trail) {
+      var i;
+      var t;
+      if (depth === 0) {
+        record(seen);
+        return;
+      }
+      for (i = 0; i < keys.length; i++) {
+        reset();
+        for (t = 0; t < trail.length; t++) { key(trail[t]); }
+        record(seen);
+        key(keys[i]);
+        walk(reset, seen, depth - 1, trail.concat([keys[i]]));
+      }
+    }
+
+    function hasQualityFocus(seen) {
+      var name;
+      for (name in seen) {
+        if (Object.prototype.hasOwnProperty.call(seen, name) && name.indexOf('q:') === 0) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    APP.refresh();
+    var zonesPlayer = APP.zones();
+    equal('на плеере в шапке 2 кнопки (бейдж и звук)', zonesPlayer.header, 2);
+    equal('на плеере в нижней панели 3 кнопки', zonesPlayer.player, 3);
+
+    APP.openPanel();
+    var zonesPanel = APP.zones();
+    equal('на панели в шапке только 1 кнопка (закрыть)', zonesPanel.header, 1);
+    equal('в зоне плеера на панели пусто (экран неактивен)', zonesPanel.player, 0);
+
+    APP.refresh();
+    APP.state.attempt = 0;
+    APP.state.failing = false;
+
+    walk(function () { APP.refresh(); }, visited, 3, []);
+    ok('стрелками достижима шапка (бейдж)', !!visited['badge-quality'],
+      JSON.stringify(visited));
+    ok('иконка wi-fi не участвует в фокусе шапки', !visited['btn-wifi'],
+      JSON.stringify(visited));
+    ok('стрелками достижим mute', !!visited['btn-mute']);
+    ok('стрелками достижимы кнопки плеера',
+      !!visited['ctl-home'] && !!visited['ctl-list'] && !!visited['ctl-play']);
+    ok('стрелками достижимо меню качества', hasQualityFocus(visited),
+      JSON.stringify(visited));
+    ok('стрелками открывается панель каналов', !!visited['c:' + idxDemo1]);
+    ok('на плеер не утекают кнопки панели',
+      !playerLeaks['panel-close'] && !playerLeaks['panel-wifi'],
+      JSON.stringify(playerLeaks));
+
+    var panelVisited = {};
+    walk(function () { APP.openPanel(); }, panelVisited, 2, []);
+    ok('в панели стрелками достижима кнопка настроек', !!panelVisited['btn-settings'],
+      JSON.stringify(panelVisited));
+    ok('в панели стрелками достижимо закрытие', !!panelVisited['panel-close']);
+    ok('в панели иконка wi-fi тоже вне фокуса', !panelVisited['panel-wifi'],
+      JSON.stringify(panelVisited));
+    ok('на панели не утекают кнопки плеера',
+      !panelLeaks['btn-mute'] && !panelLeaks['badge-quality'],
+      JSON.stringify(panelLeaks));
+    APP.refresh();
+  });
+
+  /* --- 14. ошибка потока: первый отказ -> mp4, второй -> карточка --- */
+  step(function () {
+    APP.selectChannel(idxDemo1);
+    APP.state.attempt = 0;
+    APP.state.failing = false;
+    APP.state.failUrl = '';
+    var video = $('video');
+    video.src = String(demo1.streams['720'] || '');
+
+    fireVideoError(video);
+    ok('первая ошибка не показывает карточку (пробуем mp4)',
+      !hasClass($('error-card'), 'is-on'));
+    equal('первая ошибка переводит на mp4 из конфига',
+      String(video.src), String(demo1.mp4));
+    ok('в очереди резервов больше нечего предложить', APP.fallbackFor(demo1, 2) === null);
+
+    fireVideoError(video);
+    ok('вторая ошибка показывает карточку', hasClass($('error-card'), 'is-on'));
+    equal('фокус ушёл на кнопку повтора', focusedText(), 'btn-retry');
+    equal('кнопка повтора в зоне error', APP.zones().error, 1);
+
+    Object.defineProperty(video, 'error', { value: { code: 4 }, configurable: true });
+    APP.state.failing = false;
+    APP.state.failUrl = '';
+    APP.state.attempt = 2;
+    fireVideoError(video);
+    var tech = $('err-tech').textContent;
+    ok('в карточке ошибки виден код медиастека',
+      tech.indexOf('MEDIA_ERR_SRC_NOT_SUPPORTED') >= 0, tech);
+    var mp4Host = String(demo1.mp4).replace(/^[a-z]+:\/\//i, '').split('/')[0];
+    ok('в карточке ошибки виден хост потока', tech.indexOf(mp4Host) >= 0, tech);
+
+    APP.retry();
+    ok('ПОВТОРИТЬ перезапускает поток', !hasClass($('error-card'), 'is-on'));
+    equal('после повтора фокус вернулся в плеер', focusedText(), 'ctl-play');
+    equal('после повтора attempt сброшен', APP.state.attempt, 0);
+    equal('после повтора грузится основной поток', String(video.src),
+      String(demo1.streams['720']));
+    key(39);
+    equal('после повтора стрелки работают', focusedText(), 'ctl-list');
+    key(37);
+    APP.refresh();
+  });
+
+  /* --- 15. ошибка с панели каналов: карточка модальна и её кнопка в фокусе --- */
+  step(function () {
+    APP.selectChannel(idxDemo3);
+    APP.openPanel();
+    var video = $('video');
+    APP.state.attempt = 5;
+    APP.state.failing = false;
+    APP.state.failUrl = '';
+    fireVideoError(video);
+    ok('ошибка с панели показывает карточку', hasClass($('error-card'), 'is-on'));
+    ok('карточка ошибки не переключает экран', hasClass($('screen-panel'), 'is-active'));
+    equal('фокус на кнопке повтора с любого экрана', focusedText(), 'btn-retry');
+    key(39);
+    equal('в режиме ошибки стрелки не уводят фокус', focusedText(), 'btn-retry');
+    key(13);
+    ok('OK на карточке закрывает её', !hasClass($('error-card'), 'is-on'));
+    ok('после повтора фокус на карточке канала',
+      String(focusedText()).indexOf('c:') === 0, focusedText());
+    APP.goPlayer();
+  });
 
   /* программный pause() при переключении канала — не пауза зрителя */
-  win.OrbitApp.selectChannel(1);
-  var pauseEv = doc.createEvent('Event');
-  pauseEv.initEvent('pause', false, false);
-  doc.getElementById('video').dispatchEvent(pauseEv);
-  ok('пауза при загрузке канала не включает паузу',
-    win.OrbitApp.state.paused === false, `paused=${win.OrbitApp.state.paused}`);
+  step(function () {
+    APP.selectChannel(idxDemo2);
+    var pauseEvent = doc.createEvent('Event');
+    pauseEvent.initEvent('pause', false, false);
+    $('video').dispatchEvent(pauseEvent);
+    equal('пауза при загрузке канала не включает паузу', APP.state.paused, false);
+  });
 
-  /* --- 19. «Качество» из настроек, вызванных с панели: должен быть плеер --- */
-  win.OrbitApp.openPanel();
-  key(win, 406);                        /* СИНЯЯ -> настройки */
-  ok('настройки открываются с панели', hasClass(doc.getElementById('settings-tray'), 'is-on'));
-  key(win, 40);                         /* DOWN -> Качество */
-  eq('в настройках из панели фокус на Качество', focusedText(win), 's:quality');
-  key(win, 13);                         /* OK */
-  ok('Качество из панели переводит на плеер',
-    hasClass(doc.getElementById('screen-player'), 'is-active'));
-  ok('и открывает лоток качества', hasClass(doc.getElementById('quality-tray'), 'is-on'));
-  ok('фокус в лотке, а не на мёртвой зоне',
-    focusedText(win).indexOf('q:') === 0, focusedText(win));
-  key(win, 461);                        /* закрыть лоток */
+  /* --- 16. «Качество» из настроек, вызванных с панели: должен быть плеер --- */
+  step(function () {
+    APP.openPanel();
+    key(406);                        /* СИНЯЯ -> настройки */
+    ok('настройки открываются с панели', hasClass($('settings-tray'), 'is-on'));
+    key(40);                         /* DOWN -> Качество */
+    equal('в настройках из панели фокус на Качество', focusedText(), 's:quality');
+    key(13);                         /* OK */
+    ok('Качество из панели переводит на плеер',
+      hasClass($('screen-player'), 'is-active'));
+    ok('и открывает лоток качества', hasClass($('quality-tray'), 'is-on'));
+    ok('фокус в лотке, а не на мёртвой зоне',
+      String(focusedText()).indexOf('q:') === 0, focusedText());
+    key(461);                        /* закрыть лоток */
+    ok('лоток закрыт перед EPG', !hasClass($('quality-tray'), 'is-on'));
+  });
+
+  /* --- 17. EPG: применение к каналу и баннеру --- */
+  var epgFixture = null;
+  step(function () {
+    var nowMs = Date.now();
+    var HOUR = 3600000;
+    var MIN = 60000;
+    epgFixture = {
+      channels: [
+        { id: 'demo1', names: ['DEMO BBB'] },
+        { id: 'demo2', names: ['DEMO BIPBOP'] },
+        { id: 'demo3', names: ['DEMO TOS'] }
+      ],
+      programmes: [
+        { channel: 'demo1', start: nowMs - HOUR, stop: nowMs + HOUR,
+          title: 'Тестовая программа', desc: '', category: '', icon: '' },
+        { channel: 'demo1', start: nowMs + HOUR, stop: nowMs + 2 * HOUR,
+          title: 'Следующая', desc: '', category: '', icon: '' },
+        { channel: 'demo2', start: nowMs - 30 * MIN, stop: nowMs + 90 * MIN,
+          title: 'BipBop сейчас', desc: '', category: '', icon: '' },
+        { channel: 'demo3', start: nowMs - 30 * MIN, stop: nowMs + 90 * MIN,
+          title: 'TOS сейчас', desc: '', category: '', icon: '' }
+      ]
+    };
+    APP.selectChannel(idxDemo1);
+    APP.applyEpg(epgFixture);
+    var channel = findChannel('demo1');
+    ok('EPG применён к demo1',
+      !!(channel && channel.epg && channel.epg.title === 'Тестовая программа'),
+      JSON.stringify(channel && channel.epg));
+    ok('EPG now заполнен', !!(channel && channel.epg && channel.epg.now));
+    ok('EPG next заполнен',
+      !!(channel && channel.epg && channel.epg.next &&
+        channel.epg.next.title === 'Следующая'));
+    equal('epgId выставлен для сетки', channel && channel.epgId, 'demo1');
+    var bannerSub = doc.querySelector('#banner .banner-sub');
+    ok('баннер показывает передачу',
+      !!bannerSub && bannerSub.textContent.indexOf('Тестовая программа') >= 0,
+      bannerSub ? bannerSub.textContent : 'нет .banner-sub');
+    equal('пересборка EPG не трогает карусель', railCards().length, channelList().length);
+  });
+
+  /* --- 18. гид: стрелки реально двигают фокус, OK включает канал --- */
+  step(function () {
+    APP.openGuide();
+    ok('гид открылся', APP.state.guideOpen === true);
+    ok('оверлей гида виден', hasClass($('guide-root'), 'is-open'));
+    ok('в гиде есть ячейки', doc.querySelectorAll('#guide-root .guide-cell').length > 0);
+    var guide = APP.guide();
+    ok('гид доступен через API', !!guide);
+    ok('в гиде есть фокус', !!doc.querySelector('#guide-root .guide-cell.is-focused'));
+    var beforeFocus = guide ? guide.focus() : null;
+    var beforeCell = focusedGuideCell();
+    ok('фокус гида отдаёт координаты', !!beforeFocus, JSON.stringify(beforeFocus));
+
+    key(40);   /* DOWN */
+    var afterDown = guide ? guide.focus() : null;
+    var downCell = focusedGuideCell();
+    ok('DOWN двигает фокус гида по строкам',
+      !!afterDown && !!beforeFocus && afterDown.row !== beforeFocus.row,
+      JSON.stringify(beforeFocus) + ' -> ' + JSON.stringify(afterDown));
+    ok('DOWN переносит кольцо на другую DOM-ячейку',
+      !!downCell && cellMark(downCell) !== cellMark(beforeCell),
+      cellMark(beforeCell) + ' -> ' + cellMark(downCell));
+
+    key(39);   /* RIGHT */
+    var afterRight = guide ? guide.focus() : null;
+    var rightCell = focusedGuideCell();
+    ok('RIGHT двигает фокус гида по колонкам',
+      !!afterRight && !!afterDown && afterRight.col !== afterDown.col,
+      JSON.stringify(afterDown) + ' -> ' + JSON.stringify(afterRight));
+    ok('RIGHT переносит кольцо на другую DOM-ячейку',
+      !!rightCell && cellMark(rightCell) !== cellMark(downCell),
+      cellMark(downCell) + ' -> ' + cellMark(rightCell));
+
+    key(13);   /* OK на текущей передаче */
+    ok('OK в гиде закрывает гид', APP.state.guideOpen === false);
+    ok('OK в гиде возвращает в плеер',
+      hasClass($('screen-player'), 'is-active'));
+    equal('OK в гиде включает канал фокусной строки', APP.state.channel, idxDemo2);
+
+    APP.openGuide();
+    key(461);  /* BACK */
+    ok('BACK закрывает гид', APP.state.guideOpen === false);
+  });
+
+  /* --- 19. пустой гид: без программ фокус не фабрикуется --- */
+  step(function () {
+    APP.applyEpg({ channels: [], programmes: [] });
+    APP.openGuide();
+    ok('пустой гид всё равно открывается', APP.state.guideOpen === true);
+    var guide = APP.guide();
+    ok('на пустой сетке фокуса нет', !!guide && guide.focus() === null,
+      guide ? JSON.stringify(guide.focus()) : 'нет гида');
+    equal('на пустой сетке нет кольца фокуса',
+      doc.querySelectorAll('#guide-root .guide-cell.is-focused').length, 0);
+    ok('пустой гид предупреждает об EPG',
+      String($('toast').textContent).indexOf('EPG') >= 0, $('toast').textContent);
+    key(461);
+    ok('BACK закрывает пустой гид', APP.state.guideOpen === false);
+    APP.applyEpg(epgFixture);
+  });
+
+  /* --- 20. поиск: нет результатов и успешный выбор --- */
+  step(function () {
+    APP.goPlayer();
+    APP.openSearch();
+    ok('поиск открылся', APP.state.searchOpen === true);
+    ok('оверлей поиска виден', hasClass($('search-root'), 'is-on'));
+    var input = $('search-input');
+    var inputEvent = doc.createEvent('Event');
+    inputEvent.initEvent('input', true, false);
+
+    input.value = 'ЪЪЪ-НЕТ-ТАКОГО';
+    input.dispatchEvent(inputEvent);
+    equal('поиск без совпадений не рисует результатов',
+      doc.querySelectorAll('#search-results .search-item').length, 0);
+    ok('заглушка «ничего не найдено» показана',
+      hasClass($('search-empty'), 'is-on') &&
+      String($('search-empty').textContent).indexOf('НИЧЕГО') >= 0,
+      $('search-empty').textContent);
+
+    input.value = 'BIPBOP';
+    input.dispatchEvent(inputEvent);
+    var items = doc.querySelectorAll('#search-results .search-item');
+    ok('поиск нашёл BIPBOP', items.length > 0, 'items=' + items.length);
+    ok('первый результат — DEMO BIPBOP',
+      items.length > 0 && items[0].textContent.indexOf('DEMO BIPBOP') >= 0,
+      items.length > 0 ? items[0].textContent : '');
+    key(40);   /* DOWN -> результаты */
+    ok('фокус ушёл в результаты', items.length > 0 && hasClass(items[0], 'is-focused'));
+    key(13);   /* OK -> включить */
+    ok('OK в поиске закрывает поиск', APP.state.searchOpen === false);
+    equal('OK в поиске включает канал', APP.state.channel, idxDemo2);
+    ok('OK в поиске возвращает в плеер', hasClass($('screen-player'), 'is-active'));
+  });
+
+  /* --- 21. пустая панель: заглушка и фокус не теряется --- */
+  step(function () {
+    var list = channelList();
+    var i;
+    for (i = list.length - 1; i >= 0; i--) { list.splice(i, 1); }
+    APP.toggleFavoritesFilter();
+    ok('пустой ряд показывает заглушку панели', hasClass($('panel-empty'), 'is-on'));
+    ok('заглушка объясняет пустоту',
+      String($('panel-empty-sub').textContent).indexOf('избранном') >= 0,
+      $('panel-empty-sub').textContent);
+    equal('в пустом ряду нет карточек', railCards().length, 0);
+    APP.openPanel();
+    ok('пустая панель не запирает фокус',
+      focusedText() === 'btn-search' || focusedText() === 'btn-settings',
+      focusedText());
+    APP.toggleFavoritesFilter();
+    APP.refresh();
+    ok('refresh возвращает каналы из конфига', channelList().length > 0,
+      String(channelList().length));
+    equal('карусель восстановлена', railCards().length, channelList().length);
+    APP.goPlayer();
+  });
+
+  /* --- 22. избранное --- */
+  step(function () {
+    var fav = APP.favorites();
+    var channel = findChannel('demo2');
+    fav.clear();
+    APP.selectChannel(idxDemo2);
+    key(404);   /* ЗЕЛЁНАЯ — в избранное */
+    ok('зелёная добавляет канал в избранное', !!fav && fav.has(channel.id), channel.id);
+    ok('избранное сохранено',
+      String(win.localStorage.getItem('orbit.favorites.v1')).indexOf(channel.id) >= 0,
+      win.localStorage.getItem('orbit.favorites.v1'));
+    ok('звезда появилась на карточке',
+      !!doc.querySelector('#rail .card[data-ch="' + idxDemo2 + '"] .card-fav'));
+
+    APP.openPanel();
+    APP.toggleFavoritesFilter();
+    equal('фильтр избранного оставил один канал', railCards().length, 1);
+    equal('фокус на единственной карточке', focusedText(), 'c:' + idxDemo2);
+    key(404);   /* убрать из избранного */
+    ok('повторная зелёная убирает из избранного', !fav.has(channel.id));
+    APP.toggleFavoritesFilter();
+    equal('фильтр снят — все каналы', railCards().length, channelList().length);
+    APP.goPlayer();
+  });
+
+  /* --- 23. фильтр + фокус: DOM-позиция не равна глобальному индексу --- */
+  step(function () {
+    var fav = APP.favorites();
+    var demo2Ch = findChannel('demo2');
+    var demo3Ch = findChannel('demo3');
+    fav.clear();
+    fav.add(demo2Ch.id);
+    fav.add(demo3Ch.id);
+    if (APP.state.favoritesOnly) { APP.toggleFavoritesFilter(); }
+
+    APP.selectChannel(idxDemo2);          /* S.channel = 1, S.idx.channels = 1 */
+    APP.toggleFavoritesFilter();          /* фильтр включён, ряд [demo2, demo3] */
+    APP.openPanel();
+
+    equal('в фильтре две карточки', railCards().length, 2);
+    var focused = doc.querySelector('#rail .card.is-focused');
+    ok('фокус стоит на карточке играющего канала',
+      !!focused && focused.getAttribute('data-ch') === String(idxDemo2),
+      focused ? focused.getAttribute('data-ch') : 'нет фокуса');
+    equal('DOM-позиция карточки', domOrderOfCard(focused), 0);
+    equal('глобальный индекс канала отличается от DOM', idxDemo2, 1);
+
+    key(13);   /* OK -> включить именно сфокусированный канал */
+    equal('OK включает сфокусированный канал, а не соседний',
+      APP.state.channel, idxDemo2);
+    ok('OK из фильтра возвращает в плеер', hasClass($('screen-player'), 'is-active'));
+  });
+
+  /* --- 24. пересборка ряда сохраняет кольцо фокуса панели --- */
+  step(function () {
+    var fav = APP.favorites();
+    APP.selectChannel(idxDemo3);
+    APP.openPanel();                      /* ряд [demo2, demo3], фокус на demo3 */
+    key(37);                              /* LEFT -> demo2 (DOM 0, глобальный 1) */
+    var focused = doc.querySelector('#rail .card.is-focused');
+    ok('перед обновлением фокус на demo2',
+      !!focused && focused.getAttribute('data-ch') === String(idxDemo2),
+      focused ? focused.getAttribute('data-ch') : 'нет фокуса');
+
+    var added = -1;
+    var loaded = false;
+    var m3u = '#EXTM3U\n#EXTINF:-1 tvg-id="pl-smoke" tvg-name="PL SMOKE",PL SMOKE\n' +
+      'https://example.com/pl-smoke.m3u8\n';
+    var dataUrl = 'data:text/plain,' + encodeURIComponent(m3u);
+    APP.loadPlaylistFromUrl(dataUrl, function (err, count) {
+      added = err ? -1 : count;
+      loaded = true;
+    });
+    return waitUntil(function () { return loaded; }, 4000, 25).then(function (done) {
+      ok('плейлист по URL загрузился', done && added === 1,
+        'err=' + added);
+      var after = doc.querySelector('#rail .card.is-focused');
+      ok('фокус пережил пересборку ряда',
+        !!after && after.getAttribute('data-ch') === String(idxDemo2),
+        after ? after.getAttribute('data-ch') : 'нет фокуса');
+      equal('фокус остался на DOM-позиции 0', domOrderOfCard(after), 0);
+
+      APP.refresh();                      /* убрать канал из плейлиста */
+      fav.clear();
+      if (APP.state.favoritesOnly) { APP.toggleFavoritesFilter(); }
+      equal('после refresh карусель снова из конфига',
+        railCards().length, channelList().length);
+      APP.goPlayer();
+    });
+  });
+
+  /* --- 25. напоминания --- */
+  step(function () {
+    var rem = APP.reminders();
+    var remStart = Date.now() - 1000;
+    var channel = findChannel('demo1');
+    rem.clear();
+    rem.add({
+      channelId: channel.id,
+      channelName: channel.name,
+      programme: { start: remStart, stop: remStart + 120000, title: 'Напоминание-тест' }
+    });
+    equal('напоминание сохранено', rem.list().length, 1);
+    equal('напоминание попало в due', rem.due(Date.now()).length, 1);
+    APP.checkReminders();
+    equal('показ напоминания помечает fired', rem.due(Date.now()).length, 0);
+    ok('тост напоминания показан',
+      String($('toast').textContent).indexOf('Напоминание-тест') >= 0,
+      $('toast').textContent);
+  });
+
+  /* --- 26. архив: баннер архива не перетирается обновлением EPG --- */
+  step(function () {
+    APP.goPlayer();
+    if (APP.state.searchOpen) { APP.closeSearch(); }
+    if (APP.state.guideOpen) { APP.closeGuide(); }
+    var channel = findChannel('demo1');
+    /* даём каналу архивный шаблон: приложение построит URL через
+       OrbitCatchup.build, как это делает гид на прошедшей передаче */
+    channel.catchup = 'default';
+    channel.catchupSource = 'https://archive.example/demo1/{utc}-{utcend}.m3u8';
+
+    var nowMs = Date.now();
+    var archiveEpg = {
+      channels: [{ id: 'demo1', names: ['DEMO BBB'] }],
+      programmes: [
+        { channel: 'demo1', start: nowMs - 600000, stop: nowMs - 1000,
+          title: 'Архив: прошлый выпуск', desc: '', category: '', icon: '' }
+      ]
+    };
+    APP.selectChannel(idxDemo1);
+    APP.applyEpg(archiveEpg);
+    APP.openGuide();
+    var guide = APP.guide();
+    var focus = guide ? guide.focus() : null;
+    ok('гид сфокусирован на прошедшей передаче',
+      !!focus && focus.row === 0, JSON.stringify(focus));
+
+    key(13);   /* OK -> архив */
+    ok('OK на прошедшей передаче открывает архив',
+      !!APP.state.override && String(APP.state.override.url).indexOf('https://archive.example/demo1/') === 0,
+      APP.state.override ? APP.state.override.url : 'override нет');
+    ok('архив закрывает гид', APP.state.guideOpen === false);
+    var video = $('video');
+    equal('архивный URL попал в плеер', String(video.src), APP.state.override.url);
+    var bannerSub = doc.querySelector('#banner .banner-sub');
+    ok('баннер показывает название архивной передачи',
+      !!bannerSub && bannerSub.textContent.indexOf('Архив: прошлый выпуск') >= 0,
+      bannerSub ? bannerSub.textContent : 'нет .banner-sub');
+    var archiveBanner = bannerSub ? bannerSub.textContent : '';
+
+    /* новая сетка «сейчас в эфире»: без guard баннер архива был бы затёрт */
+    var liveEpg = {
+      channels: [{ id: 'demo1', names: ['DEMO BBB'] }],
+      programmes: [
+        { channel: 'demo1', start: nowMs - 300000, stop: nowMs + 3300000,
+          title: 'ПРЯМОЙ ЭФИР', desc: '', category: '', icon: '' }
+      ]
+    };
+    APP.applyEpg(liveEpg);
+    var liveChannel = findChannel('demo1');
+    ok('фикстура live EPG применена',
+      !!(liveChannel && liveChannel.epg && liveChannel.epg.now &&
+        liveChannel.epg.now.title === 'ПРЯМОЙ ЭФИР'),
+      JSON.stringify(liveChannel && liveChannel.epg));
+    equal('обновление EPG не трогает баннер архива',
+      bannerSub ? bannerSub.textContent : null, archiveBanner);
+    ok('баннер архива всё ещё про архив',
+      !!bannerSub && bannerSub.textContent.indexOf('Архив: прошлый выпуск') >= 0,
+      bannerSub ? bannerSub.textContent : '');
+    ok('override архива пережил EPG', !!APP.state.override);
+
+    var archiveSrc = String(video.src);
+    var otherQuality = APP.state.quality === 720 ? 480 : 720;
+    APP.setQuality(otherQuality);
+    equal('качество не подменяет архив эфиром', String(video.src), archiveSrc);
+    ok('тост объясняет, что качество архивное',
+      String($('toast').textContent).indexOf('архив') >= 0, $('toast').textContent);
+    APP.setQuality(720);
+
+    APP.state.override = null;
+    channel.catchup = '';
+    channel.catchupSource = '';
+    APP.retry();
+    ok('после выхода из архива карточки ошибки нет',
+      !hasClass($('error-card'), 'is-on'));
+    equal('после выхода из архива грузится прямой эфир', String(video.src),
+      String(demo1.streams['720']));
+  });
+
+  /* --- 27. клавиатура в поле поиска не перехватывается --- */
+  step(function () {
+    APP.goPlayer();
+    APP.openSearch();
+    var typeInput = $('search-input');
+    var pausedBefore = APP.state.paused;
+    var playingBefore = APP.state.playing;
+    var channelBefore = APP.state.channel;
+
+    var spaceEvent = keyOn(typeInput, 32);
+    ok('пробел в поле поиска не перехвачен', spaceEvent.defaultPrevented === false);
+    equal('пробел не ставит эфир на паузу', APP.state.paused, pausedBefore);
+    equal('пробел не трогает playing', APP.state.playing, playingBefore);
+
+    var digitEvent = keyOn(typeInput, 50);
+    ok('цифра в поле поиска не перехвачена', digitEvent.defaultPrevented === false);
+    equal('цифра не переключила канал', APP.state.channel, channelBefore);
+
+    var editingEvent = keyOn(typeInput, 8);
+    ok('BACKSPACE остаётся редактору', editingEvent.defaultPrevented === false);
+    APP.closeSearch();
+    ok('BACKSPACE не закрыл поиск сам', APP.state.searchOpen === false);
+  });
+
+  /* --- 28. кнопки нижней панели: гид и поиск, а не настройки --- */
+  step(function () {
+    var guard;
+    APP.openPanel();
+    key(40);   /* DOWN -> нижняя панель */
+    guard = 0;
+    while (focusedText() !== 'btn-guide' && guard < 5) { key(39); guard++; }
+    equal('фокус на кнопке гида', focusedText(), 'btn-guide');
+    key(13);   /* OK -> гид, а не настройки */
+    ok('OK на кнопке гида открывает гид', APP.state.guideOpen === true);
+    ok('OK на кнопке гида не открывает настройки',
+      !hasClass($('settings-tray'), 'is-on'));
+    key(461);  /* BACK из гида */
+    ok('BACK закрывает гид из панели', APP.state.guideOpen === false);
+
+    APP.openPanel();
+    key(40);
+    guard = 0;
+    while (focusedText() !== 'btn-search' && guard < 5) { key(39); guard++; }
+    equal('фокус на кнопке поиска', focusedText(), 'btn-search');
+    key(13);
+    ok('OK на кнопке поиска открывает поиск', APP.state.searchOpen === true);
+    APP.closeSearch();
+    APP.goPlayer();
+  });
+
+  return runSteps(steps);
+}
+
+/* ------------------------------------------------------------
+   --self-test: мутанты в копии приложения (OS temp, не репозиторий)
+   ------------------------------------------------------------ */
+
+var MUTATIONS = [
+  {
+    file: 'js/app.js',
+    name: 'снят splash-guard действий пульта',
+    search: "        if (S.screen === 'splash') { finishSplash(); return; }\n        showUi();",
+    replace: '        if (false) { finishSplash(); return; }\n        showUi();'
+  },
+  {
+    file: 'js/app.js',
+    name: 'openPanel ставит фокус по устаревшему S.idx.channels',
+    search: '    var pos = channelDomIndex(S.channel);\n' +
+      '    if (pos < 0) { pos = 0; }\n' +
+      '    /* если каналов нет — фокус уходит на шестерёнку, иначе он теряется',
+    replace: '    var pos = S.idx.channels;\n' +
+      '    if (pos < 0) { pos = 0; }\n' +
+      '    /* если каналов нет — фокус уходит на шестерёнку, иначе он теряется'
+  },
+  {
+    file: 'js/app.js',
+    name: 'снят guard баннера архива в applyEpg',
+    search: 'if (!S.override) { updateBanner(currentChannel(), S.quality); }',
+    replace: 'if (true) { updateBanner(currentChannel(), S.quality); }'
+  },
+  {
+    file: 'js/app.js',
+    name: 'showError не ставит фокус на кнопку повтора',
+    search: '    S.errorMode = true;\n    rebuildZones();\n    setFocus(\'error\', 0);',
+    replace: '    S.errorMode = true;\n    rebuildZones();\n    setFocus(\'player\', S.idx.player);'
+  },
+  {
+    file: 'js/app.js',
+    name: 'togglePlay пишет S.playing вместо S.paused',
+    search: '      try { v.pause(); } catch (e2) { note(e2); }\n      S.paused = true;',
+    replace: '      try { v.pause(); } catch (e2) { note(e2); }\n      S.playing = false;'
+  },
+  {
+    file: 'js/app.js',
+    name: 'fallbackFor возвращает основной HLS вместо mp4',
+    search: "if (mp4) { return { url: mp4, label: 'HLS недоступен — пробуем mp4' }; }",
+    replace: "if (mp4) { return { url: (resolveUrl(ch, S.quality) || {}).url || mp4, label: 'HLS недоступен — пробуем mp4' }; }"
+  },
+  {
+    file: 'js/app.js',
+    name: 'armUiHide не взводит таймер автоскрытия',
+    search: 'S.timers.ui = setTimeout(hideUi, UI_HIDE_MS);',
+    replace: 'S.timers.ui = 0;'
+  },
+  {
+    file: 'js/app.js',
+    name: 'заставка не уходит в плеер сама',
+    search: 'S.timers.splash = setTimeout(finishSplash, 1900);',
+    replace: 'S.timers.splash = 0;'
+  },
+  {
+    file: 'js/app.js',
+    name: 'refreshRail не сохраняет фокус панели',
+    search: "if (current) { keepCh = current.getAttribute('data-ch'); }",
+    replace: 'if (current) { keepCh = null; }'
+  },
+  {
+    file: 'index.html',
+    name: 'у кнопки play пропал id ctl-play',
+    search: '<button id="ctl-play" class="ctl fz-player" type="button" aria-label="Пауза">',
+    replace: '<button id="ctl-play-x" class="ctl fz-player" type="button" aria-label="Пауза">'
+  },
+  {
+    file: 'js/channels.js',
+    name: 'у demo2 неверный номер канала',
+    search: '    num: 2,',
+    replace: '    num: 9,'
+  }
+];
+
+function copyTree(source, target) {
+  fs.mkdirSync(target, { recursive: true });
+  var names = fs.readdirSync(source);
+  var i;
+  for (i = 0; i < names.length; i++) {
+    var from = path.join(source, names[i]);
+    var to = path.join(target, names[i]);
+    var stat = fs.statSync(from);
+    if (stat.isDirectory()) {
+      copyTree(from, to);
+    } else {
+      fs.copyFileSync(from, to);
+    }
+  }
+}
+
+function makeSandbox() {
+  var dir = path.join(os.tmpdir(), 'orbit-dom-selftest-' + process.pid + '-' + Date.now());
+  fs.mkdirSync(dir, { recursive: true });
+  fs.copyFileSync(path.join(ROOT, 'index.html'), path.join(dir, 'index.html'));
+  copyTree(path.join(ROOT, 'js'), path.join(dir, 'js'));
+  copyTree(path.join(ROOT, 'css'), path.join(dir, 'css'));
+  return dir;
+}
+
+function selfTest() {
+  var sandbox = null;
+  try {
+    sandbox = makeSandbox();
+  } catch (err) {
+    console.log('SELF-TEST FAIL: не удалось создать песочницу: ' + err.message);
+    process.exit(1);
+  }
+  console.log('SELF-TEST песочница: ' + sandbox);
+
+  function cleanup() {
+    try { fs.rmSync(sandbox, { recursive: true, force: true }); } catch (err) { skip(err); }
+  }
+
+  runSuite({ root: sandbox, quiet: true }).then(function (baseline) {
+    console.log('SELF-TEST baseline: ' + baseline.passed + ' passed, ' +
+      baseline.failed + ' failed, ' + baseline.checks + ' checks');
+    if (baseline.failed !== 0) {
+      console.log('SELF-TEST FAIL: baseline не зелёный: ' +
+        baseline.failures.slice(0, 6).join('; '));
+      cleanup();
+      process.exit(1);
+    }
+
+    var index = 0;
+    var caught = 0;
+    var broken = 0;
+
+    function next() {
+      if (index >= MUTATIONS.length) { return Promise.resolve(); }
+      var mutation = MUTATIONS[index];
+      index++;
+      var file = path.join(sandbox, mutation.file);
+      var original;
+      try {
+        original = fs.readFileSync(file, 'utf8');
+      } catch (err) {
+        broken++;
+        console.log('SABOTAGE FAIL: ' + mutation.name + ' (нет файла ' + mutation.file + ')');
+        return next();
+      }
+      var occurrences = original.split(mutation.search).length - 1;
+      if (occurrences !== 1) {
+        broken++;
+        console.log('SABOTAGE FAIL: ' + mutation.name +
+          ' (цель мутации встречается ' + occurrences + ' раз)');
+        return next();
+      }
+      fs.writeFileSync(file, original.replace(mutation.search, mutation.replace), 'utf8');
+
+      function restore() {
+        try { fs.writeFileSync(file, original, 'utf8'); } catch (err) { skip(err); }
+      }
+
+      return runSuite({ root: sandbox, quiet: true }).then(function (result) {
+        var failed = result.failed > 0;
+        if (failed) { caught++; } else { broken++; }
+        console.log('SABOTAGE ' + (failed ? 'PASS' : 'FAIL') + ': ' + mutation.name +
+          ' (' + result.failed + ' FAIL)');
+        if (failed) {
+          console.log('    e.g. ' + result.failures.slice(0, 3).join('; '));
+        }
+        restore();
+        return next();
+      }, function (error) {
+        /* мутация, ломающая загрузку/прогон, — провал harness, не успех */
+        broken++;
+        console.log('SABOTAGE FAIL: ' + mutation.name +
+          ' (мутация сломала загрузку/прогон: ' + error.message + ')');
+        restore();
+        return next();
+      });
+    }
+
+    return next().then(function () {
+      cleanup();
+      console.log('');
+      console.log('MUTATIONS: ' + MUTATIONS.length + ', passed: ' + caught +
+        ', failed: ' + broken);
+      console.log('RESULT: ' + (broken === 0 && caught === MUTATIONS.length ? 'PASS' : 'FAIL'));
+      process.exit(broken === 0 && caught === MUTATIONS.length ? 0 : 1);
+    });
+  }).catch(function (err) {
+    console.log('SELF-TEST FAIL: ' + (err && err.stack ? err.stack : err));
+    cleanup();
+    process.exit(1);
+  });
+}
+
+/* ------------------------------------------------------------
+   запуск
+   ------------------------------------------------------------ */
+
+if (SELF_TEST) {
+  selfTest();
+} else {
+  runSuite({ root: ROOT }).then(function (result) {
+    console.log('');
+    console.log('passed: ' + result.passed + ', failed: ' + result.failed +
+      ', checks: ' + result.checks);
+    console.log('RESULT: ' + (result.failed === 0 ? 'PASS' : 'FAIL'));
+    process.exit(result.failed === 0 ? 0 : 1);
+  }).catch(function (err) {
+    console.log('FAIL исключение: ' + (err && err.stack ? err.stack : err));
+    console.log('RESULT: FAIL');
+    process.exit(1);
+  });
 }
