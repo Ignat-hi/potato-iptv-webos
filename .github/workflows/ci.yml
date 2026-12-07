@@ -52,7 +52,6 @@ jobs:
           node tests/epg.test.js ./js/epg.js --self-test
           node tests/catchup.test.js ./js/catchup.js --self-test
           node tests/epglive.test.js ./js/epglive.js ./js/epg.js --self-test
-          node tests/guide.test.js ./js/guide.js --self-test
           node tests/xtream.test.js ./js/xtream.js --self-test
           node tests/search.test.js ./js/search.js --self-test
           node tests/favorites.test.js ./js/favorites.js --self-test
@@ -64,6 +63,7 @@ jobs:
       - name: DOM и интеграция (jsdom)
         run: |
           set -euo pipefail
+          node tests/guide.test.js ./js/guide.js "$RUNNER_TEMP/jsdom/node_modules/jsdom" --self-test
           node tests/dom.smoke.js "$RUNNER_TEMP/jsdom/node_modules/jsdom" --self-test
           node tests/app-integration.test.js "$RUNNER_TEMP/jsdom/node_modules/jsdom" --self-test
 

@@ -626,7 +626,6 @@ node tests/playlist.test.js ./js/playlist.js --self-test
 node tests/epg.test.js ./js/epg.js --self-test
 node tests/catchup.test.js ./js/catchup.js --self-test
 node tests/epglive.test.js ./js/epglive.js ./js/epg.js --self-test
-node tests/guide.test.js ./js/guide.js --self-test
 node tests/xtream.test.js ./js/xtream.js --self-test
 node tests/search.test.js ./js/search.js --self-test
 node tests/favorites.test.js ./js/favorites.js --self-test
@@ -643,6 +642,7 @@ node tests/remote.test.js ./js/remote.js --self-test
 
 ```powershell
 npm install --prefix "$env:TEMP\orbit-domtest" jsdom
+node tests/guide.test.js ./js/guide.js "$env:TEMP\orbit-domtest\node_modules\jsdom" --self-test
 node tests/dom.smoke.js "$env:TEMP\orbit-domtest\node_modules\jsdom" --self-test
 ```
 
