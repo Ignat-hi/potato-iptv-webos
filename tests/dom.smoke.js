@@ -35,7 +35,6 @@ for (argIndex = 0; argIndex < ARGS.length; argIndex++) {
 }
 
 var ROOT = path.resolve(__dirname, '..');
-var INDEX = path.join(ROOT, 'index.html');
 
 /* глотаем ожидаемые ошибки кандидатов, не теряя диагностику */
 function skip(err) {
@@ -126,7 +125,12 @@ function eq(suite, name, actual, expected) {
 
 function closeDom(dom) {
   if (!dom) { return; }
-  try { dom.window.close(); } catch (err) { skip(err); }
+  /* окно могло подменить close (см. beforeParse: exitApp не должен
+     закрывать песочницу) — настоящий close лежит в __closeDom */
+  try {
+    if (typeof dom.window.__closeDom === 'function') { dom.window.__closeDom(); }
+    else { dom.window.close(); }
+  } catch (err) { skip(err); }
 }
 
 function waitForWindow(win) {
@@ -159,6 +163,14 @@ function runSuite(options) {
         window.HTMLMediaElement.prototype.play = function () { this.__played = true; };
         window.HTMLMediaElement.prototype.pause = function () { this.__paused = true; };
         window.HTMLMediaElement.prototype.load = function () {};
+
+        /* exitApp() зовёт window.close(): в песочнице это закрыло бы окно
+           jsdom и уронило весь прогон (InvalidStateError). Считаем вызовы,
+           а настоящий close оставляем для closeDom(). */
+        var realClose = window.close.bind(window);
+        window.__appCloseCalls = 0;
+        window.close = function () { window.__appCloseCalls++; };
+        window.__closeDom = function () { realClose(); };
 
         /* MSE-канал (НТВ) не должен тянуть настоящий hls.js в jsdom:
            подменяем конструктор и MediaSource, а вызовы пишем в журнал.
@@ -248,7 +260,6 @@ function runChecks(win, suite) {
   var idxDemo3 = -1;
   var demo1 = null;
   var demo2 = null;
-  var demo3 = null;
 
   function step(fn) { steps.push(fn); }
   function ok(name, condition, extra) { check(suite, name, condition, extra); }
@@ -347,6 +358,8 @@ function runChecks(win, suite) {
     var total = 0;
     var i, k;
     for (i = 0; i < list.length; i++) {
+      /* считаем только базовый конфиг: импорт несёт свои адреса */
+      if (!rawHasId(list[i].id)) { continue; }
       for (k in list[i].streams) {
         if (Object.prototype.hasOwnProperty.call(list[i].streams, k) &&
             String(list[i].streams[k]).indexOf('ntv.ru') >= 0) {
@@ -406,11 +419,14 @@ function runChecks(win, suite) {
     var expected = ['demo1', 'demo2', 'demo3', 'ntv',
       'dw-en', 'france24-en', 'aljazeera-en', 'bloomberg', 'cgtn-en',
       'cnbc-uk', 'nhk-world', 'redbull-tv', 'rt-doc', 'rt-de', 'euronews-en',
-      'test1', 'test2', 'test3'];
+      'love-nature-4k', 'test1', 'test2', 'test3'];
     var i;
 
-    equal('каналов в конфиге', raw.length, list.length);
-    equal('каналов в конфиге ровно 18', raw.length, 18);
+    /* интеграция: панель строится по конфигу + импорту (channels.extra.js);
+       дублей по id/имени в объединении нет */
+    var extra = win.ORBIT_CHANNELS_EXTRA || [];
+    equal('каналов в конфиге', raw.length + extra.length, list.length);
+    equal('каналов в конфиге ровно 19', raw.length, 19);
     ok('в конфиге есть каналы', list.length > 0, String(list.length));
     for (i = 0; i < expected.length; i++) {
       ok('канал ' + expected[i] + ' есть', !!findChannel(expected[i]));
@@ -457,7 +473,7 @@ function runChecks(win, suite) {
     var numbers = { demo1: 1, demo2: 2, demo3: 3, ntv: 4,
       'dw-en': 5, 'france24-en': 6, 'aljazeera-en': 7, bloomberg: 8, 'cgtn-en': 9,
       'cnbc-uk': 10, 'nhk-world': 11, 'redbull-tv': 12, 'rt-doc': 13, 'rt-de': 14,
-      'euronews-en': 15, test1: 91, test2: 92, test3: 93 };
+      'euronews-en': 15, 'love-nature-4k': 16, test1: 91, test2: 92, test3: 93 };
     var id;
     for (id in numbers) {
       if (Object.prototype.hasOwnProperty.call(numbers, id) && findChannel(id)) {
@@ -468,7 +484,6 @@ function runChecks(win, suite) {
     /* конфиг потоков: демо — media-плейлисты, тесты — master/media/live */
     demo1 = channelOrStub('demo1');
     demo2 = channelOrStub('demo2');
-    demo3 = channelOrStub('demo3');
     idxDemo1 = indexOfChannel('demo1');
     idxDemo2 = indexOfChannel('demo2');
     idxDemo3 = indexOfChannel('demo3');
@@ -556,12 +571,35 @@ function runChecks(win, suite) {
     }
     ok('НТВ: только media-плейлисты, без master/index', !ntvMaster);
 
+    /* Love Nature 4K: единственный 2160p HEVC, только нативный путь.
+       Прямой media-плейлист (мастер с EXT-X-MEDIA не отдаём плееру). */
+    var love = channelOrStub('love-nature-4k');
+    var loveStreams = love.streams || {};
+    var loveVariant = (love.variants || {})['2160'] || {};
+    equal('Love Nature: номер 16', love.num, 16);
+    equal('Love Nature: кодек hevc', love.codec, 'hevc');
+    equal('Love Nature: звук aac', love.audio, 'aac');
+    equal('Love Nature: вариант 2160 — hevc', loveVariant.codec, 'hevc');
+    equal('Love Nature: полоса варианта 2160', loveVariant.vbr, 11282);
+    equal('Love Nature: единственный поток — 2160', String(loveStreams['2160'] || ''),
+      'https://pb-ehs1glsha1juy.akamaized.net/Love_Nature_4Kp2160.m3u8');
+    ok('Love Nature: нет потоков 1080/720',
+      !loveStreams['1080'] && !loveStreams['720'] && !loveStreams['480']);
+    ok('Love Nature: metaUrl — мастер-плейлист',
+      String(love.metaUrl || '').indexOf('Love_Nature_4K.m3u8') > 0, String(love.metaUrl || ''));
+    var loveAlt = (love.alt || [])[0] || '';
+    ok('Love Nature: резерв — 1080p-вариант того же мастера',
+      loveAlt.indexOf('Love_Nature_4Kp1080_1.m3u8') > 0, loveAlt);
+
     var httpsOnly = true;
     var urlSample = '';
     var j, k2;
     var all = channelList();
     var urls;
     for (j = 0; j < all.length; j++) {
+      /* https-гарантия относится к базовому конфигу; импортированные
+         каналы могут отдавать http и это их собственное свойство */
+      if (!rawHasId(all[j].id)) { continue; }
       urls = [];
       for (k2 in all[j].streams) {
         if (Object.prototype.hasOwnProperty.call(all[j].streams, k2)) {
@@ -606,10 +644,10 @@ function runChecks(win, suite) {
 
   step(function () {
     return waitUntil(function () {
-      return APP.state.screen === 'player' && hasClass($('screen-player'), 'is-active');
+      return APP.state.screen === 'home' && hasClass($('screen-home'), 'is-active');
     }, 5000, 25).then(function (advanced) {
       var elapsed = Date.now() - splashSeenAt;
-      ok('заставка сама уходит в плеер без клавиши', advanced, 'elapsed=' + elapsed);
+      ok('заставка сама уходит на главный экран без клавиши', advanced, 'elapsed=' + elapsed);
       ok('автопереход занимает около 1900 мс',
         advanced && elapsed >= 800 && elapsed <= 4500, 'elapsed=' + elapsed);
       ok('заставка скрыта', !hasClass($('screen-splash'), 'is-active'));
@@ -622,14 +660,14 @@ function runChecks(win, suite) {
     key(403);   /* RED */
     ok('на заставке RED не открывает поиск', APP.state.searchOpen === searchBefore,
       'searchOpen=' + APP.state.searchOpen);
-    ok('RED на заставке только пропускает её', APP.state.screen === 'player',
+    ok('RED на заставке только пропускает её', APP.state.screen === 'home',
       APP.state.screen);
 
     APP.state.screen = 'splash';
     key(457);   /* INFO */
     ok('на заставке INFO не открывает гид', APP.state.guideOpen === false,
       'guideOpen=' + APP.state.guideOpen);
-    ok('INFO на заставке только пропускает её', APP.state.screen === 'player',
+    ok('INFO на заставке только пропускает её', APP.state.screen === 'home',
       APP.state.screen);
 
     APP.state.screen = 'splash';
@@ -640,7 +678,7 @@ function runChecks(win, suite) {
       'paused=' + APP.state.paused);
     ok('на заставке SPACE не трогает playing', APP.state.playing === playingBefore,
       'playing=' + APP.state.playing);
-    ok('SPACE на заставке только пропускает её', APP.state.screen === 'player',
+    ok('SPACE на заставке только пропускает её', APP.state.screen === 'home',
       APP.state.screen);
 
     APP.state.screen = 'splash';
@@ -648,7 +686,7 @@ function runChecks(win, suite) {
     key(33);    /* CH+ */
     ok('на заставке CH+ не переключает канал', APP.state.channel === channelBefore,
       'channel=' + APP.state.channel);
-    ok('CH+ на заставке только пропускает её', APP.state.screen === 'player',
+    ok('CH+ на заставке только пропускает её', APP.state.screen === 'home',
       APP.state.screen);
 
     if (APP.state.searchOpen) { APP.closeSearch(); }
@@ -689,7 +727,16 @@ function runChecks(win, suite) {
     var cards = channelList().length;
     var totalW = cards * 300 + (cards - 1) * 56;
     var railFits = totalW <= 1920 - 88 * 2;
+    /* панель сгруппирована по категориям (js/folders.js): позиция фокуса —
+       DOM-позиция карточки текущего канала, а не глобальный индекс */
+    var focusPos = domOrderOfCard(cardFor(idxDemo1));
     var railExpected = railFits ? Math.round((1920 - totalW) / 2) : 88;
+    if (!railFits) {
+      railExpected = Math.round(960 - (focusPos * 356 + 150));
+      var minX = 1920 - 88 - totalW;
+      if (railExpected < minX) { railExpected = minX; }
+      if (railExpected > 88) { railExpected = 88; }
+    }
     equal('ряд карточек стоит по правилу карусели',
       match ? parseInt(match[1], 10) : null, railExpected);
 
@@ -755,6 +802,18 @@ function runChecks(win, suite) {
   /* --- 6b. НТВ: engine-gate и MSE-путь (hls.js подменён в beforeParse) --- */
   step(function () {
     APP.goPlayer();
+    /* запоминаем живой контроллер: тесты timewarp потом снимают у него
+       методы, изображая старую сборку без timewarp-API */
+    if (!win.__mseCreateWrapped && win.OrbitMsePlayer &&
+        typeof win.OrbitMsePlayer.create === 'function') {
+      win.__mseCreateWrapped = true;
+      var realCreate = win.OrbitMsePlayer.create;
+      win.OrbitMsePlayer.create = function (v, h) {
+        var made = realCreate(v, h);
+        win.__mseLast = made;
+        return made;
+      };
+    }
     var calls = win.__hlsCalls;
     var before = calls.created.length;
     var ntvIndex = indexOfChannel('ntv');
@@ -777,6 +836,15 @@ function runChecks(win, suite) {
     ok('MSE-путь не ставит m3u8 в video.src напрямую',
       String($('video').src).indexOf('cdn.ntv.ru') < 0, String($('video').src));
 
+    /* video.error у MSE-канала лечит js/mseplayer.js; нативный обработчик
+       не должен рисовать карточку и трогать attempt. */
+    var attemptBeforeErr = APP.state.attempt || 0;
+    fireVideoError($('video'));
+    ok('MSE: ошибка видеоэлемента не показывает карточку',
+      !hasClass($('error-card'), 'is-on'));
+    equal('MSE: ошибка видеоэлемента не трогает attempt',
+      APP.state.attempt || 0, attemptBeforeErr);
+
     APP.setQuality(1080);
     equal('смена качества НТВ пересоздала hls', calls.created.length, before + 2);
     var inst1080 = calls.created[calls.created.length - 1] || {};
@@ -793,6 +861,224 @@ function runChecks(win, suite) {
       String(demo1.streams['720']));
     ok('после ухода карточки ошибки нет', !hasClass($('error-card'), 'is-on'));
     APP.goPlayer();
+  });
+
+  /* --- 6c. 2160p HEVC: движок, потолок MSE, выбор качества --- */
+  step(function () {
+    APP.goPlayer();
+    var loveIndex = indexOfChannel('love-nature-4k');
+    var ntvIndex = indexOfChannel('ntv');
+    var love = channelOrStub('love-nature-4k');
+    var ntv = channelOrStub('ntv');
+    var demo = channelOrStub('demo1');
+
+    /* маршрутизация по кодекам: HEVC/MP2 не попадают в MSE даже с engine:mse */
+    equal('движок Love Nature 2160 — нативный', APP.engineFor(love, 2160), 'native');
+    equal('движок НТВ 1080 — MSE', APP.engineFor(ntv, 1080), 'mse');
+    equal('движок demo 720 — нативный', APP.engineFor(demo, 720), 'native');
+    equal('HEVC с engine:mse уходит нативно',
+      APP.engineFor({ engine: 'mse', codec: 'hevc', audio: 'aac' }, 1080), 'native');
+    equal('MP2 с engine:mse уходит нативно',
+      APP.engineFor({ engine: 'mse', codec: 'h264', audio: 'mp2' }, 720), 'native');
+    equal('H.264+AAC на MSE остаётся MSE',
+      APP.engineFor({ engine: 'mse', codec: 'h264', audio: 'aac' }, 1080), 'mse');
+    equal('H.264+AAC выше 1080 — только нативно',
+      APP.engineFor({ engine: 'mse', codec: 'h264', audio: 'aac' }, 2160), 'native');
+
+    equal('2160 разрешён у HEVC-канала', APP.qualityAllowed(love, 2160), true);
+    equal('2160 запрещён у MSE-канала', APP.qualityAllowed(ntv, 2160), false);
+    equal('1440 не предлагается никому', APP.qualityAllowed(love, 1440), false);
+
+    var savedQuality = APP.state.quality;
+    APP.state.quality = 2160;
+    equal('НТВ при предпочтении 2160 прижимается к 1080',
+      APP.effectiveQuality(ntv), 1080);
+    equal('Love Nature при 2160 остаётся 2160', APP.effectiveQuality(love), 2160);
+    APP.state.quality = savedQuality;
+
+    /* Love Nature играет нативно: hls не создаётся */
+    var hlsBeforeLove = win.__hlsCalls.created.length;
+    APP.selectChannel(loveIndex);
+    equal('Love Nature не создаёт hls', win.__hlsCalls.created.length, hlsBeforeLove);
+    APP.setQuality(2160);
+    equal('качество 2160 применилось', APP.state.quality, 2160);
+    equal('бейдж 2160p', $('badge-quality').textContent, '2160p');
+    equal('2160 сохранён', win.localStorage.getItem('orbit.quality'), '2160');
+    ok('пилюля 2160 — текущая',
+      hasClass(doc.querySelector('#quality-tray .q-pill[data-quality="2160"]'),
+        'is-current'));
+
+    /* предпочтение 2160 не отдаёт НТВ HEVC/2160: потолок MSE — 1080 */
+    var hlsBeforeNtv = win.__hlsCalls.created.length;
+    APP.selectChannel(ntvIndex);
+    equal('НТВ создал hls при предпочтении 2160',
+      win.__hlsCalls.created.length, hlsBeforeNtv + 1);
+    var lastHls = win.__hlsCalls.created[win.__hlsCalls.created.length - 1] || {};
+    equal('hls получил 1080-поток, а не 2160', lastHls.url,
+      'https://cdn.ntv.ru/ntv0_hd/tracks-v1a1/mono.m3u8');
+    /* меню, открытое на НТВ при предпочтении 2160, обязано погасить пилюлю */
+    APP.openQuality();
+    ok('пилюля 2160 у НТВ недоступна',
+      hasClass(doc.querySelector('#quality-tray .q-pill[data-quality="2160"]'), 'is-off'));
+    APP.closeQuality();
+    APP.goPlayer();
+    equal('бейдж НТВ — 1080p', $('badge-quality').textContent, '1080p');
+
+    APP.selectChannel(idxDemo1);
+    APP.setQuality(1080);
+    equal('предпочтение вернулось на 1080', APP.state.quality, 1080);
+  });
+
+  /* --- 6d. меню качества: кодек и битрейт, прочерк когда неизвестно --- */
+  step(function () {
+    APP.selectChannel(idxDemo1);
+    equal('мета без данных — прочерки', APP.qualityMetaText(720), '— · —');
+    equal('мета 1080 без данных — прочерки', APP.qualityMetaText(1080), '— · —');
+
+    APP.selectChannel(indexOfChannel('love-nature-4k'));
+    equal('мета 2160: HEVC и полоса варианта', APP.qualityMetaText(2160),
+      'HEVC 11,3 Мбит/с · AAC');
+    equal('мета 720: кодек канала известен, полоса нет', APP.qualityMetaText(720),
+      'HEVC · AAC');
+
+    /* markQuality дорисовывает мету в пилюли: переключение качества её зовёт */
+    APP.setQuality(720);
+    var metaEl = doc.querySelector('#quality-tray .q-pill[data-quality="2160"] .q-meta');
+    equal('мета 2160 отрисована в меню', metaEl ? metaEl.textContent : null,
+      'HEVC 11,3 Мбит/с · AAC');
+    var meta720 = doc.querySelector('#quality-tray .q-pill[data-quality="720"] .q-meta');
+    equal('мета 720 отрисована в меню', meta720 ? meta720.textContent : null,
+      'HEVC · AAC');
+    APP.setQuality(1080);
+    APP.selectChannel(idxDemo1);
+    APP.setQuality(1080);
+
+    /* мастер-плейлист: RESOLUTION + AVERAGE-BANDWIDTH/BANDWIDTH + CODECS */
+    var parsed = APP.parseMasterPlaylist([
+      '#EXTM3U',
+      '#EXT-X-STREAM-INF:BANDWIDTH=11718961,AVERAGE-BANDWIDTH=11281600,' +
+        'CODECS="hvc1.1.6.L153.B0,mp4a.40.2",RESOLUTION=3840x2160',
+      'Love_Nature_4Kp2160.m3u8',
+      '#EXT-X-STREAM-INF:BANDWIDTH=5929880,CODECS="hvc1.1.6.L120.B0,mp4a.40.2",' +
+        'RESOLUTION=1920x1080',
+      'Love_Nature_4Kp1080_1.m3u8'
+    ].join('\n'));
+    equal('мастер: 2160 — hevc', parsed['2160'] ? parsed['2160'].codec : null, 'hevc');
+    equal('мастер: 2160 — aac', parsed['2160'] ? parsed['2160'].audio : null, 'aac');
+    equal('мастер: 2160 — средняя полоса', parsed['2160'] ? parsed['2160'].vbr : null, 11282);
+    equal('мастер: 1080 — полоса без AVERAGE', parsed['1080'] ? parsed['1080'].vbr : null, 5930);
+    ok('мастер без STREAM-INF — пусто',
+      Object.keys(APP.parseMasterPlaylist('#EXTM3U\n#EXT-X-VERSION:3')).length === 0);
+
+    /* levels() media-core: высота, битрейт в б/с, videoCodec/audioCodec */
+    var lvl = APP.levelMetaFrom([
+      { height: 1080, bitrate: 3200000, videoCodec: 'avc1.640028',
+        audioCodec: 'mp4a.40.2', audioBitrate: 192000 }
+    ], 1080);
+    equal('hls.js уровень: кодек', lvl ? lvl.codec : null, 'h264');
+    equal('hls.js уровень: звук', lvl ? lvl.audio : null, 'aac');
+    equal('hls.js уровень: битрейт', lvl ? lvl.vbr : null, 3200);
+    equal('hls.js уровень: аудио-битрейт', lvl ? lvl.abr : null, 192);
+    equal('чужой уровень не подставляется', APP.levelMetaFrom([
+      { height: 1080, bitrate: 3200000 }
+    ], 720), null);
+    /* запасной разбор сырых hls.js levels: CODECS в attrs */
+    var rawLvl = APP.levelMetaFrom([
+      { height: 720, bitrate: 1500000, attrs: { CODECS: 'avc1.4d401f,mp4a.40.2' } }
+    ], 720);
+    equal('сырой уровень: кодек из CODECS', rawLvl ? rawLvl.codec : null, 'h264');
+    equal('сырой уровень: битрейт', rawLvl ? rawLvl.vbr : null, 1500);
+
+    /* mediaInfo() от media-core: готовые видео/аудио поля */
+    var mi = APP.levelMetaFrom({
+      video: { codec: 'h264', height: 1080, bitrate: 2500000 },
+      audio: { codec: 'aac', bitrate: 192000 }
+    }, 1080);
+    equal('mediaInfo: видео-битрейт', mi ? mi.vbr : null, 2500);
+    equal('mediaInfo: аудио-битрейт', mi ? mi.abr : null, 192);
+    equal('mediaInfo: видео-кодек', mi ? mi.codec : null, 'h264');
+    equal('mediaInfo: аудио-кодек', mi ? mi.audio : null, 'aac');
+  });
+
+  /* --- 6e. timewarp живого MSE: панель, −10/+10, LIVE, старая сборка --- */
+  step(function () {
+    APP.goPlayer();
+    var ntvIndex = indexOfChannel('ntv');
+    APP.selectChannel(ntvIndex);
+    var video = $('video');
+    var inst = win.__mseLast || {};
+    ok('timewarp: живой контроллер получен',
+      typeof inst.canTimewarp === 'function');
+
+    /* буфер эфира 100..220 c; играем у края */
+    var ranges = {
+      length: 1,
+      start: function () { return 100; },
+      end: function () { return 220; }
+    };
+    Object.defineProperty(video, 'buffered', { configurable: true, value: ranges });
+    video.currentTime = 220;
+
+    APP.state.playing = true;
+    APP.state.paused = false;
+    APP.goPlayer();
+    key(13);   /* OK на ctl-play -> пауза */
+    equal('timewarp: пауза поставлена', APP.state.paused, true);
+    ok('timewarp: панель появилась на паузе', $('tw-bar').hidden === false);
+    equal('timewarp: зона tw собрана', APP.zones().tw, 4);
+
+    key(38);   /* UP из плеера -> полоса буфера */
+    equal('timewarp: UP ведёт на полосу', focusedText(), 'tw-seek');
+    var t0 = video.currentTime;
+    key(37);   /* LEFT -> −10 */
+    equal('timewarp: LEFT двигает по кнопкам', focusedText(), 'tw-back');
+    key(13);   /* OK -> −10 c */
+    ok('timewarp: −10 сдвинул позицию',
+      video.currentTime <= t0 - 9.5 && video.currentTime >= t0 - 10.5,
+      't=' + video.currentTime);
+    equal('timewarp: отставание в отчёте', $('tw-readout').textContent,
+      '−0:10 · 2:00');
+
+    key(39);   /* RIGHT -> полоса */
+    key(39);   /* RIGHT -> +10 */
+    equal('timewarp: RIGHT доходит до +10', focusedText(), 'tw-fwd');
+    key(13);   /* OK -> +10 c, зажим у края */
+    ok('timewarp: +10 вернул к краю',
+      video.currentTime >= 219 && video.currentTime <= 220, 't=' + video.currentTime);
+
+    /* LIVE: из середины буфера одним действием к эфиру и в плей */
+    video.currentTime = 150;
+    key(39);   /* RIGHT -> LIVE */
+    equal('timewarp: фокус на LIVE', focusedText(), 'tw-live');
+    key(13);   /* OK -> goLive */
+    ok('timewarp: LIVE вернул к краю',
+      video.currentTime >= 219 && video.currentTime <= 220, 't=' + video.currentTime);
+    equal('timewarp: LIVE снял паузу', APP.state.paused, false);
+    ok('timewarp: панель скрылась после LIVE', $('tw-bar').hidden === true);
+
+    /* старая сборка: у контроллера нет timewarp-методов — панель молчит,
+       но пауза/плей работают через <video> */
+    var savedCan = inst.canTimewarp;
+    var savedBuffer = inst.buffer;
+    delete inst.canTimewarp;
+    delete inst.buffer;
+    video.currentTime = 220;
+    key(13);
+    equal('старая сборка: пауза работает', APP.state.paused, true);
+    ok('старая сборка: панель не показана', $('tw-bar').hidden === true);
+    key(13);
+    equal('старая сборка: плей работает', APP.state.paused, false);
+    inst.canTimewarp = savedCan;
+    inst.buffer = savedBuffer;
+
+    /* нативный канал: пауза без панели — платформенный буфер не подделываем */
+    APP.selectChannel(idxDemo1);
+    APP.state.playing = true;
+    key(13);
+    equal('нативный: пауза поставлена', APP.state.paused, true);
+    ok('нативный: панели timewarp нет', $('tw-bar').hidden === true);
+    key(13);
+    equal('нативный: плей вернул', APP.state.paused, false);
   });
 
   /* --- 7. BACK закрывает слои --- */
@@ -961,7 +1247,6 @@ function runChecks(win, suite) {
     var visited = {};
     var playerLeaks = {};
     var panelLeaks = {};
-    var stepsWalk = [];
 
     function record(seen) {
       var target = focusedText();
@@ -1566,14 +1851,16 @@ var MUTATIONS = [
   {
     file: 'js/app.js',
     name: 'showError не ставит фокус на кнопку повтора',
-    search: '    S.errorMode = true;\n    rebuildZones();\n    setFocus(\'error\', 0);',
-    replace: '    S.errorMode = true;\n    rebuildZones();\n    setFocus(\'player\', S.idx.player);'
+    search: '    S.errorMode = true;\n    syncTimewarp();              /* ошибка прячет панель timewarp */\n' +
+      '    rebuildZones();\n    setFocus(\'error\', 0);',
+    replace: '    S.errorMode = true;\n    syncTimewarp();              /* ошибка прячет панель timewarp */\n' +
+      '    rebuildZones();\n    setFocus(\'player\', S.idx.player);'
   },
   {
     file: 'js/app.js',
     name: 'togglePlay пишет S.playing вместо S.paused',
-    search: '      try { v.pause(); } catch (e2) { note(e2); }\n      S.paused = true;',
-    replace: '      try { v.pause(); } catch (e2) { note(e2); }\n      S.playing = false;'
+    search: '        try { v.pause(); } catch (e5) { note(e5); }\n      }\n      S.paused = true;',
+    replace: '        try { v.pause(); } catch (e5) { note(e5); }\n      }\n      S.playing = false;'
   },
   {
     file: 'js/app.js',
@@ -1589,7 +1876,7 @@ var MUTATIONS = [
   },
   {
     file: 'js/app.js',
-    name: 'заставка не уходит в плеер сама',
+    name: 'заставка не уходит на главный экран сама',
     search: 'S.timers.splash = setTimeout(finishSplash, 1900);',
     replace: 'S.timers.splash = 0;'
   },
@@ -1634,6 +1921,52 @@ var MUTATIONS = [
     name: 'у Euronews подменён адрес потока',
     search: "'720': 'https://a-cdn.klowdtv.com/live3/euronews_720p/chunks.m3u8'",
     replace: "'720': 'https://example.com/euronews.m3u8'"
+  },
+  {
+    file: 'js/app.js',
+    name: 'engineFor игнорирует HEVC/MP2-кодеки',
+    search: "    if (info.codec === 'hevc' || info.audio === 'mp2') { return 'native'; }\n" +
+      "    if (info.codec && info.codec !== 'h264') { return 'native'; }\n" +
+      "    if (info.audio && info.audio !== 'aac') { return 'native'; }",
+    replace: "    if (false) { return 'native'; }\n" +
+      "    if (false) { return 'native'; }\n" +
+      "    if (false) { return 'native'; }"
+  },
+  {
+    file: 'js/app.js',
+    name: 'qualityAllowed пускает 2160 всем',
+    search: "    return variantInfo(ch, value).codec === 'hevc' && engineFor(ch, value) === 'native';",
+    replace: '    return true;'
+  },
+  {
+    file: 'js/app.js',
+    name: 'twVisible показывает панель без паузы и проверки API',
+    search: "    return S.screen === 'player' && !S.errorMode && !!S.paused && twCapable();",
+    replace: "    return S.screen === 'player' && !S.errorMode;"
+  },
+  {
+    file: 'js/app.js',
+    name: 'timewarpSeek не двигает позицию',
+    search: '    var target = b.current + delta;',
+    replace: '    var target = b.current;'
+  },
+  {
+    file: 'js/app.js',
+    name: 'markQuality не печатает кодек и битрейт',
+    search: '      if (meta) { meta.textContent = qualityMetaText(ch, q); }',
+    replace: "      if (meta) { meta.textContent = '— · —'; }"
+  },
+  {
+    file: 'js/app.js',
+    name: 'парсер мастера теряет BANDWIDTH',
+    search: '        vbr: bw ? Math.round(parseInt(bw[1], 10) / 1000) : 0,',
+    replace: '        vbr: 0,'
+  },
+  {
+    file: 'js/app.js',
+    name: 'скрытые кнопки снова ловят фокус',
+    search: '      if (node.hidden === true) { return true; }',
+    replace: '      if (false) { return true; }'
   }
 ];
 

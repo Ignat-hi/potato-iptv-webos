@@ -1,0 +1,6 @@
+{
+  "name": "com.orbit.iptv.relay",
+  "version": "0.1.0",
+  "description": "Orbit IPTV HTTP fetch and loopback relay service",
+  "main": "main.js"
+}

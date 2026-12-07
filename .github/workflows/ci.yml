@@ -74,6 +74,8 @@ jobs:
           node tests/luna.test.js ./js/luna.js --self-test
           node tests/remote.test.js ./js/remote.js --self-test
           node tests/mseplayer.test.js ./js/mseplayer.js --self-test
+          node tests/prefetch.test.js ./js/prefetch.js --self-test
+          python -I tests/test_autofinder.py --self-test
 
       - name: DOM и интеграция (jsdom)
         run: |

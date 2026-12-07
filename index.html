@@ -6,6 +6,10 @@
 <title>Potato IPTV</title>
 <link rel="stylesheet" href="css/style.css">
 <link rel="stylesheet" href="css/guide.css">
+<link rel="stylesheet" href="css/landing.css">
+<link rel="stylesheet" href="css/blackout.css">
+<link rel="stylesheet" href="css/anim.css">
+<link rel="stylesheet" href="css/theme.css">
 </head>
 <body>
 
@@ -24,6 +28,13 @@
   </div>
 
   <!-- ============================================================
+       TV-1a  HOME (js/landing.js) — главный экран
+       ============================================================ -->
+  <div id="screen-home" class="screen">
+    <div id="landing-root"></div>
+  </div>
+
+  <!-- ============================================================
        TV-2  PLAYER
        ============================================================ -->
   <div id="screen-player" class="screen">
@@ -34,8 +45,8 @@
         <span id="hdr-channel" class="hdr-name"></span>
       </div>
       <div class="hdr-right">
-        <span id="btn-wifi" class="hbtn" role="img" aria-label="Сеть"></span>
-        <button id="btn-mute" class="hbtn fz-header" type="button" aria-label="Звук"></button>
+        <span id="btn-wifi" class="hbtn" role="img" aria-label="Сеть" data-i18n-attr="aria-label:common.network"></span>
+        <button id="btn-mute" class="hbtn fz-header" type="button" aria-label="Звук" data-i18n-attr="aria-label:common.sound"></button>
       </div>
     </div>
     <div class="hdiv hdiv-hdr"></div>
@@ -64,27 +75,50 @@
         </div>
       </div>
 
+      <!-- Timewarp живого MSE-эфира: виден только когда модуль отдаёт
+           canTimewarp() и зритель поставил эфир на паузу. Нативные каналы
+           панель не показывает: перемотку платформенного буфера не подделываем. -->
+      <div id="tw-bar" class="twbar" hidden>
+        <button id="tw-back" class="tw-btn fz-tw" type="button" aria-label="Назад на 10 секунд" data-i18n-attr="aria-label:tw.back10">&#8722;10</button>
+        <button id="tw-seek" class="tw-seek fz-tw" type="button" aria-label="Буфер эфира" data-i18n-attr="aria-label:tw.buffer">
+          <span class="tw-track"><span id="tw-fill" class="tw-fill"></span><span id="tw-knob" class="tw-knob"></span></span>
+          <span id="tw-readout" class="tw-readout">LIVE</span>
+        </button>
+        <button id="tw-fwd" class="tw-btn fz-tw" type="button" aria-label="Вперёд на 10 секунд" data-i18n-attr="aria-label:tw.forward10">+10</button>
+        <button id="tw-live" class="tw-btn tw-live fz-tw" type="button" aria-label="К прямому эфиру" data-i18n-attr="aria-label:tw.live"><span data-i18n="tw.liveLabel">LIVE</span></button>
+      </div>
+
     </div>
 
     <div class="hdiv hdiv-ctl"></div>
 
     <div class="ctlbar">
-      <button id="ctl-home" class="ctl fz-player" type="button" aria-label="Каналы"><span class="ico"></span></button>
-      <button id="ctl-play" class="ctl fz-player" type="button" aria-label="Пауза"><span class="ico"></span></button>
-      <button id="ctl-list" class="ctl fz-player" type="button" aria-label="Плейлист"><span class="ico"></span></button>
+      <button id="ctl-home" class="ctl fz-player" type="button" aria-label="Каналы" data-i18n-attr="aria-label:nav.channels"><span class="ico"></span></button>
+      <button id="ctl-play" class="ctl fz-player" type="button" aria-label="Пауза" data-i18n-attr="aria-label:media.pause"><span class="ico"></span></button>
+      <button id="ctl-list" class="ctl fz-player" type="button" aria-label="Плейлист" data-i18n-attr="aria-label:nav.playlist"><span class="ico"></span></button>
     </div>
+
+    <!-- Сиреневая линейка печатает смену канала (js/anim.js: channelWipe) -->
+    <div id="channel-wipe" class="orbit-wipe-layer"></div>
 
     <!-- TV-3 : quality tray (right) -->
     <div id="quality-tray" class="tray tray-right">
       <div class="tray-inner">
         <button class="q-pill fz-quality" data-quality="480" type="button" aria-pressed="false">
           <span class="q-check ico"></span><span class="q-label">480p</span>
+          <span class="q-meta">— · —</span>
         </button>
         <button class="q-pill fz-quality" data-quality="720" type="button" aria-pressed="false">
           <span class="q-check ico"></span><span class="q-label">720p</span>
+          <span class="q-meta">— · —</span>
         </button>
         <button class="q-pill fz-quality" data-quality="1080" type="button" aria-pressed="true">
           <span class="q-check ico"></span><span class="q-label">1080p</span>
+          <span class="q-meta">— · —</span>
+        </button>
+        <button class="q-pill fz-quality" data-quality="2160" type="button" aria-pressed="false">
+          <span class="q-check ico"></span><span class="q-label">2160p</span>
+          <span class="q-meta">— · —</span>
         </button>
       </div>
     </div>
@@ -101,11 +135,11 @@
     <div class="hdr">
       <div class="hdr-left">
         <img class="mascot-sm" src="assets/mascot.svg" alt="">
-        <span class="panel-title">КАНАЛЫ</span>
+        <span class="panel-title" data-i18n="panel.title">КАНАЛЫ</span>
       </div>
       <div class="hdr-right">
-        <span id="panel-wifi" class="hbtn" role="img" aria-label="Сеть"></span>
-        <button id="panel-close" class="hbtn fz-header" type="button" aria-label="Закрыть"></button>
+        <span id="panel-wifi" class="hbtn" role="img" aria-label="Сеть" data-i18n-attr="aria-label:common.network"></span>
+        <button id="panel-close" class="hbtn fz-header" type="button" aria-label="Закрыть" data-i18n-attr="aria-label:common.close"></button>
       </div>
     </div>
     <div class="hdiv hdiv-hdr"></div>
@@ -115,20 +149,20 @@
     </div>
 
     <div id="panel-empty" class="panel-empty" role="status" aria-live="polite">
-      <div class="panel-empty-title">НЕТ КАНАЛОВ</div>
-      <div id="panel-empty-sub" class="panel-empty-sub">плейлист не загружен или пуст</div>
+      <div class="panel-empty-title" data-i18n="panel.emptyTitle">НЕТ КАНАЛОВ</div>
+      <div id="panel-empty-sub" class="panel-empty-sub" data-i18n="panel.emptySub">плейлист не загружен или пуст</div>
     </div>
 
     <div class="hdiv hdiv-foot"></div>
 
     <div id="panel-foot">
-      <div class="panel-hint">OK — смотреть&nbsp;&nbsp;&nbsp;INFO — программа</div>
+      <div class="panel-hint" data-i18n="panel.hint">OK — смотреть&nbsp;&nbsp;&nbsp;INFO — программа</div>
       <!-- порядок в DOM = порядок слева направо: app.js строит зону panelbar
            по DOM, а позиции заданы absolute-смещениями справа -->
-      <button id="btn-search" class="hbtn fz-panelbar" type="button" aria-label="Поиск"></button>
-      <button id="btn-guide" class="hbtn fz-panelbar" type="button" aria-label="Телепрограмма"></button>
-      <button id="btn-favorites" class="hbtn fz-panelbar star-btn" type="button" aria-label="Только избранное" aria-pressed="false">★</button>
-      <button id="btn-settings" class="hbtn fz-panelbar" type="button" aria-label="Настройки" aria-haspopup="true" aria-expanded="false"></button>
+      <button id="btn-search" class="hbtn fz-panelbar" type="button" aria-label="Поиск" data-i18n-attr="aria-label:nav.search"></button>
+      <button id="btn-guide" class="hbtn fz-panelbar" type="button" aria-label="Телепрограмма" data-i18n-attr="aria-label:nav.guide"></button>
+      <button id="btn-favorites" class="hbtn fz-panelbar star-btn" type="button" aria-label="Только избранное" aria-pressed="false" data-i18n-attr="aria-label:nav.favorites">★</button>
+      <button id="btn-settings" class="hbtn fz-panelbar" type="button" aria-label="Настройки" aria-haspopup="true" aria-expanded="false" data-i18n-attr="aria-label:nav.settings"></button>
     </div>
 
   </div>
@@ -139,11 +173,48 @@
   <div id="settings-tray" class="tray tray-left">
     <div class="tray-inner">
       <button class="q-pill fz-settings" data-setting="anim" type="button">
-        <span class="q-label">Анимации</span><span class="q-value">Вкл</span>
+        <span class="q-label" data-i18n="settings.animations">Анимации</span><span class="q-value">Вкл</span>
       </button>
       <button class="q-pill fz-settings" data-setting="quality" type="button">
-        <span class="q-label">Качество</span><span class="q-value">1080p</span>
+        <span class="q-label" data-i18n="settings.quality">Качество</span><span class="q-value">1080p</span>
       </button>
+      <button class="q-pill fz-settings" data-setting="oled" type="button">
+        <span class="q-label" data-i18n="settings.oled">Защита OLED</span><span class="q-value">Вкл</span>
+      </button>
+      <button class="q-pill fz-settings" data-setting="lang" type="button">
+        <span class="q-label" data-i18n="settings.language">Язык</span><span class="q-value" id="setting-lang">Русский</span>
+      </button>
+      <button class="q-pill fz-settings" data-setting="accent" type="button">
+        <span class="q-label">Цвет фокуса</span><span class="q-value" id="setting-accent">#C89BF0</span>
+      </button>
+      <button class="q-pill fz-settings" data-setting="accent-ch" type="button">
+        <span class="q-label">Цвет канала</span><span class="q-value" id="setting-accent-ch">—</span>
+      </button>
+      <button class="q-pill fz-settings" data-setting="accent-folder" type="button">
+        <span class="q-label">Цвет папки</span><span class="q-value" id="setting-accent-folder">—</span>
+      </button>
+      <button class="q-pill fz-settings" data-setting="blackout" type="button">
+        <span class="q-label">Чёрные метки</span><span class="q-value">Вкл</span>
+      </button>
+      <button class="q-pill fz-settings" data-setting="blackout-edit" type="button">
+        <span class="q-label">Правка меток</span><span class="q-value">Войти</span>
+      </button>
+    </div>
+  </div>
+
+  <!-- Редактор акцента: колесо HSV (js/theme.js). Открывается строкой
+       «Цвет фокуса»; клавиши ест колесо, см. app.js. -->
+  <div id="theme-editor" class="theme-editor" role="dialog" aria-modal="true" aria-label="Цвет фокуса">
+    <div class="theme-editor-hdr">
+      <span class="theme-editor-title">ЦВЕТ ФОКУСА</span>
+      <span class="theme-editor-note" id="theme-editor-note">глобальный акцент · BACK — отмена</span>
+    </div>
+    <div class="theme-wheel-zone">
+      <div class="theme-wheel-frame" id="theme-wheel"></div>
+      <div class="theme-wheel-readout">
+        <span id="theme-wheel-hex" class="theme-wheel-hex">#C89BF0</span>
+        <span class="theme-wheel-hint">Стрелки — тон и насыщенность · CH+ / CH− — яркость · OK — взять · BACK — отмена</span>
+      </div>
     </div>
   </div>
 
@@ -153,29 +224,30 @@
        app.js ставит на неё фокус с любого экрана, а неактивный экран
        (opacity 0 / visibility hidden) сделал бы её недостижимой. -->
   <div id="error-card" class="errcard" role="alert">
-    <div class="errcard-title">СИГНАЛ ПОТЕРЯН</div>
-    <div id="err-reason" class="errcard-sub">поток недоступен</div>
+    <div class="errcard-title" data-i18n="error.title">СИГНАЛ ПОТЕРЯН</div>
+    <div id="err-reason" class="errcard-sub" data-i18n="error.defaultReason">поток недоступен</div>
     <div id="err-tech" class="errcard-tech"></div>
-    <button id="btn-retry" class="rbtn fz-error" type="button">ПОВТОРИТЬ</button>
+    <button id="btn-retry" class="rbtn fz-error" type="button" data-i18n="error.retry">ПОВТОРИТЬ</button>
   </div>
 
   <!-- ============================================================
        STAGE-LEVEL: телепрограмма (js/guide.js) и поиск (js/app.js)
        ============================================================ -->
-  <div id="guide-root" role="dialog" aria-modal="true" aria-label="Телепрограмма"></div>
+  <div id="guide-root" role="dialog" aria-modal="true" aria-label="Телепрограмма" data-i18n-attr="aria-label:guide.title"></div>
 
   <div id="search-root" class="search" role="dialog" aria-modal="true" aria-labelledby="search-title">
     <div class="search-head">
-      <div id="search-title" class="search-title">ПОИСК</div>
-      <button id="search-close" class="hbtn fz-searchbar" type="button" aria-label="Закрыть"></button>
+      <div id="search-title" class="search-title" data-i18n="search.title">ПОИСК</div>
+      <button id="search-close" class="hbtn fz-searchbar" type="button" aria-label="Закрыть" data-i18n-attr="aria-label:common.close"></button>
     </div>
     <div class="search-box">
       <input id="search-input" class="search-input fz-searchinput" type="text"
              autocomplete="off" spellcheck="false" placeholder="Канал или передача"
-             aria-label="Поиск канала или передачи">
+             aria-label="Поиск канала или передачи"
+             data-i18n-attr="placeholder:search.placeholder;aria-label:search.inputLabel">
     </div>
     <div id="search-results" class="search-results"></div>
-    <div id="search-empty" class="search-empty" role="status" aria-live="polite">НИЧЕГО НЕ НАЙДЕНО</div>
+    <div id="search-empty" class="search-empty" role="status" aria-live="polite" data-i18n="search.empty">НИЧЕГО НЕ НАЙДЕНО</div>
   </div>
 
 </div>
@@ -191,9 +263,26 @@
 <script src="js/reminders.js"></script>
 <script src="js/guide.js"></script>
 <script src="js/channels.js"></script>
+<script src="js/channels.extra.js"></script>
 <script src="js/luna.js"></script>
 <script src="js/remote.js"></script>
 <script src="js/mseplayer.js"></script>
+<script src="js/oled.js"></script>
+<script src="js/names.js"></script>
+<script src="js/i18n.js"></script>
+<script src="js/locales/ru.js"></script>
+<script src="js/locales/en.js"></script>
+<script src="js/locales/kk.js"></script>
+<script src="js/locales/zh.js"></script>
+<script src="js/customchannels.js"></script>
+<script src="js/resolver.js"></script>
+<script src="js/folders.js"></script>
+<script src="js/theme.js"></script>
+<script src="js/landing.js"></script>
+<script src="js/branding.js"></script>
+<script src="js/blackout.js"></script>
+<script src="js/anim.js"></script>
+<script src="js/pipmode.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>

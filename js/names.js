@@ -179,8 +179,11 @@
   /* Superscripts (ᴴᴰ), TM/R/C, arrows, circled letters, shapes, sport and
      weather symbols, dingbats, decorative bars, emoji and the joiners between
      them. The astral planes are spelled as ES5 surrogate pairs: U+1F000-1F3FF
-     (D83C), U+1F400-1F7FF (D83D) and U+1F800-1FAFF (D83E DC00-DEFF). */
-  var SYMBOL_RE = /(?:[ʰ-˿ᴬ-ᵪᶛ-ᶿ⁰-₟™®©←-⇿⌀-⏿Ⓐ-⓿■-◿☀-➿⤀-⥿⨀-⯿〰️‍⃣]|[\uD83C\uD83D][\uDC00-\uDFFF]|\uD83E[\uDC00-\uDEFF])+/;
+     (D83C), U+1F400-1F7FF (D83D) and U+1F800-1FAFF (D83E DC00-DEFF).
+     VS16, ZWJ and the keycap combiner are their own alternatives, not class
+     members: a character class cannot combine them, and ESLint's
+     no-misleading-character-class rejects them there. */
+  var SYMBOL_RE = /(?:[ʰ-˿ᴬ-ᵪᶛ-ᶿ⁰-₟™®©←-⇿⌀-⏿Ⓐ-⓿■-◿☀-➿⤀-⥿⨀-⯿〰]|️|‍|⃣|[\uD83C\uD83D][\uDC00-\uDFFF]|\uD83E[\uDC00-\uDEFF])+/;
   /* "EL NUEVE SD *" and "** CNN". */
   var STAR_RE = /\s\*+\s*$|^\s*\*+\s/g;
 
@@ -342,8 +345,8 @@
       suf.push(new RegExp('(?:\\s*' + SEP + '\\s*|\\s+)[\\[(]?\\s*(?:' + IDLE + ')\\s*[\\])]?\\s*[.!]?\\s*$', 'i'));
     }
     if (r.brackets) {
-      pre.push(/^\s*[\[(][^\])]{1,24}[\])]\s*/);
-      suf.push(/\s*[\[(][^\])]{1,24}[\])]\s*$/);
+      pre.push(/^\s*[[(][^\])]{1,24}[\])]\s*/);
+      suf.push(/\s*[[(][^\])]{1,24}[\])]\s*$/);
     }
     if (r.symbols) {
       any.push(SYMBOL_RE);
@@ -501,16 +504,13 @@
     var checks = 0;
     var failed = 0;
     var i;
-    var j;
     var opts;
     var got;
     var again;
-    var cfg;
     var cleaner;
     var cleaner2;
     var config;
     var ruleIds;
-    var k;
 
     function same(label, actual, want) {
       checks++;

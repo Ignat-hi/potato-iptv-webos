@@ -551,7 +551,7 @@
       var bad = fails >= minFails && plays * 4 <= fails;
       var lastWarn = hasOwn(state.warned, normalizedPlaylist) ?
         state.warned[normalizedPlaylist] : 0;
-      var warn = bad && (nowMs - lastWarn >= warnMs);
+      var warn = bad && (lastWarn === 0 || nowMs - lastWarn >= warnMs);
       if (warn && peek !== true) {
         state.warned[normalizedPlaylist] = nowMs;
         save();
@@ -569,7 +569,8 @@
 
     function purge(nowValue, playlistId) {
       var nowMs = currentTime(nowValue);
-      var only = arguments.length > 1 ? toId(playlistId) : null;
+      var only = (typeof playlistId === 'undefined' || playlistId === null) ?
+        null : toId(playlistId);
       var removed = 0;
       var playlist;
       var list;

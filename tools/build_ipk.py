@@ -40,6 +40,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 APP_DIR_PREFIX = "usr/palm/applications"
 # Куда ares-package кладёт метаданные пакета: /usr/palm/packages/<pkgId>/packageinfo.json
 PKG_DIR_PREFIX = "usr/palm/packages"
+# Куда ares-package кладёт JS-сервисы: /usr/palm/services/<service-name>/
+SERVICES_DIR = "services"
+SERVICES_PREFIX = "usr/palm/services"
 # Версия формата пакета webOS, которую пишет упаковщик LG.
 PKG_FORMAT_VERSION = "2"
 PACKAGER_VERSION = "0.1.0"
@@ -55,11 +58,16 @@ VERSION_RE = re.compile(
 # глубине: иначе вложенный assets/logos/README.md или чужой docs/ пропадали бы).
 EXCLUDE_PATHS = {
     "tools", "tests", "dist", "_shots", "docs", "m3u",
-    "Icon Pack", "Rough design template", "node_modules", "__pycache__",
+    "services", "Icon Pack", "Rough design template", "node_modules", "__pycache__",
 }
 # Файлы в корне репозитория, которые не нужны на телевизоре. README.md в
 # подкаталогах (например assets/logos/README.md) при этом остаётся в пакете.
-EXCLUDE_ROOT_FILES = {"README.md", "Thumbs.db"}
+EXCLUDE_ROOT_FILES = {
+    "README.md", "Thumbs.db",
+    # Черновые артефакты разведки каналов и конфиги линта: на телевизоре
+    # не нужны, а page.html тянет лишние 200 КБ в пакет.
+    "c.txt", "p.txt", "r.txt", "page.html", "pylintrc", "ruff.toml",
+}
 EXCLUDE_EXT = {".py", ".ipk", ".log", ".psd", ".pdf", ".ai", ".bak"}
 # Скрытые каталоги/файлы (.git, .ruff_cache, .DS_Store, .oxlintrc.json) не
 # грузим на любой глубине — это служебные файлы среды, а не приложение.
@@ -167,6 +175,114 @@ def walk_app_files():
     return picked
 
 
+def read_json(path, label):
+    """JSON-объект из файла; ошибка — SystemExit с путём, а не traceback."""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError) as err:
+        raise SystemExit(f"{label} не читается ({path}): {err}") from err
+    if not isinstance(data, dict):
+        raise SystemExit(f"{label}: ожидался объект, получено {type(data).__name__}")
+    return data
+
+
+def service_file_mode(rel):
+    """Права файла сервиса внутри tar. JS/JSON — 0644; будущие бинарники в
+    bin/ или libexec/ — 0755 (без этого исполняемый файл не запустится)."""
+    return 0o755 if rel.startswith(("bin/", "libexec/")) else 0o644
+
+
+def walk_service_files(app_id):
+    """services/<service-name>/** -> {service-name: [относительные пути]}.
+
+    Каталога services/ может не быть — тогда возвращается {}. Имя сервиса
+    обязано начинаться с id приложения (правило LG, js-service-usage), а
+    package.json/services.json обязаны быть на месте: сервис без них не
+    регистрируется на шине.
+    """
+    root = os.path.join(ROOT, SERVICES_DIR)
+    if not os.path.isdir(root):
+        return {}
+
+    services = {}
+    for name in sorted(os.listdir(root)):
+        service_dir = os.path.join(root, name)
+        if not os.path.isdir(service_dir):
+            continue
+        if name.startswith(HIDDEN_PREFIX):
+            continue
+        if is_link(service_dir):
+            raise SystemExit(f"симлинк в дереве сервисов: {SERVICES_DIR}/{name}")
+        if not valid_app_id(name) or not name.startswith(app_id + "."):
+            raise SystemExit(
+                f"сервис {name!r}: имя обязано начинаться с {app_id + '.'!r} "
+                "и подчиняться ^[a-z0-9.+-]+$ (LG js-service-usage)"
+            )
+
+        files = []
+        for base, dirs, names in os.walk(service_dir):
+            rel_base = os.path.relpath(base, service_dir)
+            prefix = "" if rel_base == "." else rel_base.replace(os.sep, "/") + "/"
+            kept = []
+            for dirname in sorted(dirs):
+                rel = prefix + dirname
+                if dirname.startswith(HIDDEN_PREFIX):
+                    continue
+                full = os.path.join(base, dirname)
+                if is_link(full):
+                    raise SystemExit(f"симлинк в дереве сервисов: {SERVICES_DIR}/{name}/{rel}")
+                require_ascii(f"{SERVICES_DIR}/{name}/{rel}")
+                kept.append(dirname)
+            dirs[:] = kept
+
+            for filename in sorted(names):
+                if filename.startswith(HIDDEN_PREFIX) or filename == "Thumbs.db":
+                    continue
+                rel = prefix + filename
+                full = os.path.join(base, filename)
+                if is_link(full):
+                    raise SystemExit(f"симлинк в дереве сервисов: {SERVICES_DIR}/{name}/{rel}")
+                require_ascii(f"{SERVICES_DIR}/{name}/{rel}")
+                files.append(rel)
+
+        for required in ("package.json", "services.json"):
+            if required not in files:
+                raise SystemExit(f"в сервисе {name} нет {required}")
+
+        package = read_json(os.path.join(service_dir, "package.json"), f"{name}/package.json")
+        if package.get("name") != name:
+            raise SystemExit(
+                f"{name}/package.json: name={package.get('name')!r}, ожидалось {name!r}"
+            )
+        main_file = package.get("main")
+        main_rel = main_file[2:] if isinstance(main_file, str) and main_file.startswith("./") else main_file
+        if not isinstance(main_rel, str) or not main_rel or main_rel not in files:
+            raise SystemExit(
+                f"{name}/package.json: main={main_file!r} не найден в каталоге сервиса"
+            )
+
+        manifest = read_json(os.path.join(service_dir, "services.json"), f"{name}/services.json")
+        if manifest.get("id") != name:
+            raise SystemExit(
+                f"{name}/services.json: id={manifest.get('id')!r}, ожидалось {name!r}"
+            )
+        entries = manifest.get("services")
+        if not isinstance(entries, list) or not entries:
+            raise SystemExit(f"{name}/services.json: services[] пуст")
+        for entry in entries:
+            entry_name = entry.get("name") if isinstance(entry, dict) else None
+            if not isinstance(entry_name, str) or not entry_name.startswith(app_id + "."):
+                raise SystemExit(
+                    f"{name}/services.json: имя сервиса {entry_name!r} не начинается "
+                    f"с {app_id + '.'!r}"
+                )
+
+        services[name] = files
+
+    return services
+
+
 def read_appinfo():
     """appinfo.json + проверки id/version по правилам LG, до любых путей в tar."""
     path = os.path.join(ROOT, "appinfo.json")
@@ -264,12 +380,14 @@ def ar_member(name, data):
     return bytes(out_bytes)
 
 
-def build_data_members(files, info):
-    """Файлы под ./usr/palm/applications/<id>/ и packageinfo.json под
-    ./usr/palm/packages/<id>/ + записи всех каталогов (как в ares-сборке)."""
+def build_data_members(files, info, services=None):
+    """Файлы под ./usr/palm/applications/<id>/, packageinfo.json под
+    ./usr/palm/packages/<id>/ и файлы сервисов под ./usr/palm/services/<name>/
+    + записи всех каталогов (как в ares-сборке)."""
     app_id = info["id"]
     app_root = f"{APP_DIR_PREFIX}/{app_id}"
     pkg_root = f"{PKG_DIR_PREFIX}/{app_id}"
+    services = services or {}
 
     # Родительские каталоги обеих веток — реальный ares-пакет содержит их
     # отдельными записями; без них распаковка работает, но раскладка не канонична.
@@ -279,6 +397,17 @@ def build_data_members(files, info):
         for part in rel.split("/")[:-1]:
             cur = cur + "/" + part
             dirs.add(cur)
+
+    if services:
+        dirs.add(SERVICES_PREFIX)
+    for svc_name in sorted(services):
+        svc_root = f"{SERVICES_PREFIX}/{svc_name}"
+        dirs.add(svc_root)
+        for rel in services[svc_name]:
+            cur = svc_root
+            for part in rel.split("/")[:-1]:
+                cur = cur + "/" + part
+                dirs.add(cur)
 
     # sorted() гарантирует, что родительский каталог идёт раньше вложенных
     members: list[tuple[str, bytes | None, int]] = [
@@ -294,6 +423,22 @@ def build_data_members(files, info):
         except OSError as err:
             raise SystemExit(f"файл {rel} не читается: {err}") from err
         members.append((f"./{app_root}/{rel}", data, 0o644))
+
+    for svc_name in sorted(services):
+        svc_root = f"{SERVICES_PREFIX}/{svc_name}"
+        svc_dir = os.path.join(ROOT, SERVICES_DIR, svc_name)
+        for rel in services[svc_name]:
+            path = os.path.join(svc_dir, rel.replace("/", os.sep))
+            try:
+                with open(path, "rb") as fh:
+                    data = fh.read()
+            except OSError as err:
+                raise SystemExit(
+                    f"файл сервиса {SERVICES_DIR}/{svc_name}/{rel} не читается: {err}"
+                ) from err
+            members.append(
+                (f"./{svc_root}/{rel}", data, service_file_mode(rel))
+            )
 
     return members, app_root, pkg_root
 
@@ -315,11 +460,12 @@ def output_path(out_dir, app_id, version):
 def build_ipk(out_dir):
     info = read_appinfo()
     files = walk_app_files()
+    services = walk_service_files(info["id"])
 
     if "appinfo.json" not in files or "index.html" not in files:
         raise SystemExit("appinfo.json / index.html не найдены — сборка отменена")
 
-    data_members, app_root, pkg_root = build_data_members(files, info)
+    data_members, app_root, pkg_root = build_data_members(files, info, services)
 
     installed_bytes = sum(len(m[1]) for m in data_members if m[1] is not None)
     if installed_bytes <= 0:
@@ -350,8 +496,13 @@ def build_ipk(out_dir):
         raise SystemExit(f"пакет {out_path} не записался: {err}") from err
 
     dir_count = len(data_members) - len(files) - 1  # минус packageinfo.json
+    service_file_count = sum(len(items) for items in services.values())
+    dir_count -= service_file_count
     out(f"файлов в пакете : {len(files)} + packageinfo.json (+ {dir_count} каталогов)")
-    out(f"раскладка       : ./{app_root}/ и ./{pkg_root}/packageinfo.json")
+    out(f"сервисов        : {len(services)} ({service_file_count} файлов)")
+    out(f"раскладка       : ./{app_root}/, ./{pkg_root}/packageinfo.json")
+    if services:
+        out(f"                  ./{SERVICES_PREFIX}/<service-name>/")
     out(f"Installed-Size  : {installed_bytes} байт")
     out(f"data.tar.gz     : {len(data_buf.getvalue())} байт")
     out(f"control.tar.gz  : {len(ctl_buf.getvalue())} байт")
@@ -368,6 +519,10 @@ def main():
     if args.list:
         for rel in walk_app_files():
             out(rel)
+        info = read_appinfo()
+        for svc_name, svc_files in sorted(walk_service_files(info["id"]).items()):
+            for rel in svc_files:
+                out(f"{SERVICES_DIR}/{svc_name}/{rel}")
         return
 
     build_ipk(args.out)

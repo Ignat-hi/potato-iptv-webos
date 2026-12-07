@@ -146,7 +146,6 @@ function keysOf(object) {
   return out;
 }
 
-var DAY = 24 * 3600 * 1000;
 var T0 = 1000000000;
 
 /* ---------------------------------------------------------------------------
@@ -238,6 +237,24 @@ function runSuite(dl, source) {
   numeric.noteFail('num', '404', T0 + 1);
   same('numeric status strings work', numeric.isDead('num', T0 + 2), true);
 
+  var proto = dl.create(makeStorage(), { now: T0 });
+  proto.noteFail('__proto__', 404, T0);
+  proto.noteFail('__proto__', 404, T0 + 1);
+  same('__proto__ is an ordinary channel key',
+    proto.isDead('__proto__', T0 + 2), true);
+  proto.noteFail('k', 404, T0, '__proto__');
+  proto.noteFail('k', 404, T0 + 1, '__proto__');
+  same('__proto__ is an ordinary playlist id',
+    proto.isDead('k', T0 + 2, '__proto__'), true);
+  same('Object.prototype is untouched', ({}).k, undefined);
+
+  var protoStore = makeStorage({
+    'orbit.deadlist.v1': '{"v":1,"playlists":{"__proto__":{"k":[2,' +
+      (T0 - 1) + ']}},"warned":{}}'
+  });
+  same('a __proto__ playlist in storage loads as data',
+    dl.create(protoStore, { now: T0 }).isDead('k', T0, '__proto__'), true);
+
   /* --- 3. three-day window ---------------------------------------------- */
   var RECENT = dl.RECENT_MS;
   var win = dl.create(makeStorage(), { now: T0 });
@@ -279,6 +296,21 @@ function runSuite(dl, source) {
   same('purge with a playlist removes only that playlist',
     filterPurge.purge(T0 + RECENT, 'plA'), 1);
   same('other playlist kept', filterPurge.isDead('b', T0 + RECENT, 'plB'), false);
+
+  var purgeAll = dl.create(makeStorage(), { now: T0 });
+  purgeAll.noteFail('d', 404, T0);
+  purgeAll.noteFail('d', 404, T0 + 1);
+  purgeAll.noteFail('p', 404, T0, 'plA');
+  purgeAll.noteFail('p', 404, T0 + 1, 'plA');
+  same('purge with no playlist purges every playlist',
+    purgeAll.purge(T0 + RECENT + 1), 2);
+  var purgeUndefined = dl.create(makeStorage(), { now: T0 });
+  purgeUndefined.noteFail('d', 404, T0);
+  purgeUndefined.noteFail('d', 404, T0 + 1);
+  purgeUndefined.noteFail('p', 404, T0, 'plA');
+  purgeUndefined.noteFail('p', 404, T0 + 1, 'plA');
+  same('purge(now, undefined) purges every playlist',
+    purgeUndefined.purge(T0 + RECENT + 1, undefined), 2);
 
   /* --- 4. success clears ------------------------------------------------- */
   var sc = dl.create(makeStorage(), { now: T0 });
@@ -421,6 +453,13 @@ function runSuite(dl, source) {
   same('peek does not consume the warning', peek.playlistHealth('pl', T0, true).warn, true);
   same('normal call still warns after peek', peek.playlistHealth('pl', T0).warn, true);
   same('warning consumed after the normal call', peek.playlistHealth('pl', T0).warn, false);
+
+  var smallClock = dl.create(makeStorage(), { now: 10 });
+  for (index = 0; index < 5; index++) {
+    smallClock.noteFail('f' + index, 404, 10, 'pl');
+  }
+  same('never-warned is due even on a small clock',
+    smallClock.playlistHealth('pl', 10).warn, true);
 
   var four = dl.create(makeStorage(), { now: T0 });
   for (index = 0; index < 4; index++) {
@@ -886,8 +925,13 @@ var MUTATIONS = [
   },
   {
     name: 'warning is never throttled',
-    search: 'var warn = bad && (nowMs - lastWarn >= warnMs);',
+    search: 'var warn = bad && (lastWarn === 0 || nowMs - lastWarn >= warnMs);',
     replace: 'var warn = bad;'
+  },
+  {
+    name: 'never-warned sentinel needs a full day',
+    search: 'var warn = bad && (lastWarn === 0 || nowMs - lastWarn >= warnMs);',
+    replace: 'var warn = bad && (nowMs - lastWarn >= warnMs);'
   },
   {
     name: 'warning time is not recorded',
@@ -953,6 +997,11 @@ var MUTATIONS = [
     name: 'purge ignores the playlist filter',
     search: 'if (only !== null && playlist !== only) {',
     replace: 'if (only !== null && false) {'
+  },
+  {
+    name: 'maps are not prototype-safe',
+    search: 'return Object.create ? Object.create(null) : {};',
+    replace: 'return {};'
   }
 ];
 

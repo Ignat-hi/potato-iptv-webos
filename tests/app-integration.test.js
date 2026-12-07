@@ -133,7 +133,7 @@ function waitForWindow(win) {
       win.OrbitApp &&
       typeof win.OrbitApp.channels === 'function' &&
       win.OrbitApp.channels().length > 0 &&
-      win.OrbitApp.state.screen === 'player';
+      win.OrbitApp.state.screen === 'home';
   }, 15000, 25).then(function (ready) {
     if (!ready) { throw new Error('приложение не загрузилось за 15 с'); }
   });
@@ -569,6 +569,93 @@ function runChecks(win, suite) {
       'filled=' + plainFilled);
   });
 
+  /* --- 9. 2160p HEVC: маршрутизация по кодекам и метаданные меню --- */
+  steps.push(function () {
+    var love = findChannel('love-nature-4k');
+    var ntv = findChannel('ntv');
+
+    equal('Love Nature 2160 — нативный движок', APP.engineFor(love, 2160), 'native');
+    equal('НТВ 1080 — MSE', APP.engineFor(ntv, 1080), 'mse');
+    equal('HEVC не уходит в MSE даже с engine:mse',
+      APP.engineFor({ engine: 'mse', codec: 'hevc', audio: 'aac' }, 1080), 'native');
+    equal('MP2 не уходит в MSE даже с engine:mse',
+      APP.engineFor({ engine: 'mse', codec: 'h264', audio: 'mp2' }, 720), 'native');
+    equal('2160 у MSE-канала запрещён', APP.qualityAllowed(ntv, 2160), false);
+    equal('2160 у HEVC-канала разрешён', APP.qualityAllowed(love, 2160), true);
+
+    var saved = APP.state.quality;
+    APP.state.quality = 2160;
+    equal('MSE-канал прижимается к 1080', APP.effectiveQuality(ntv), 1080);
+    equal('HEVC-канал держит 2160', APP.effectiveQuality(love), 2160);
+    APP.state.quality = saved;
+
+    APP.goPlayer();
+    APP.selectChannel(indexOfChannel('love-nature-4k'));
+    equal('Love Nature играет прямым 2160p-плеером', video().src,
+      'https://pb-ehs1glsha1juy.akamaized.net/Love_Nature_4Kp2160.m3u8');
+    APP.setQuality(2160);
+    equal('бейдж 2160p', $('badge-quality').textContent, '2160p');
+    equal('мета 2160: HEVC и полоса', APP.qualityMetaText(2160),
+      'HEVC 11,3 Мбит/с · AAC');
+    var meta = doc.querySelector('#quality-tray .q-pill[data-quality="2160"] .q-meta');
+    equal('мета отрисована в пилюле', meta ? meta.textContent : null,
+      'HEVC 11,3 Мбит/с · AAC');
+
+    /* без данных — прочерк, а не выдуманный кодек */
+    APP.selectChannel(indexOfChannel('demo1'));
+    equal('мета без данных — прочерки', APP.qualityMetaText(720), '— · —');
+
+    /* мастер-плейлист: RESOLUTION+AVERAGE-BANDWIDTH+CODECS -> варианты */
+    var parsed = APP.parseMasterPlaylist(
+      '#EXTM3U\n' +
+      '#EXT-X-STREAM-INF:BANDWIDTH=11718961,AVERAGE-BANDWIDTH=11281600,' +
+      'CODECS="hvc1.1.6.L153.B0,mp4a.40.2",' +
+      'RESOLUTION=3840x2160\nA.m3u8\n');
+    equal('парсер мастера: hevc', parsed['2160'] ? parsed['2160'].codec : null, 'hevc');
+    equal('парсер мастера: средняя полоса', parsed['2160'] ? parsed['2160'].vbr : null, 11282);
+
+    APP.setQuality(1080);
+    APP.goPlayer();
+  });
+
+  /* --- 10. акцент: колесо правит канал через scope override --- */
+  steps.push(function () {
+    var theme = APP.theme();
+    var row = doc.querySelector('#settings-tray .q-pill[data-setting="accent-ch"]');
+    var ch;
+    var scope;
+    var ov;
+    ok('на #rail есть scope-класс канала',
+      /orb-scope-ch-/.test($('rail').className));
+    ok('на #screen-player есть scope-класс канала',
+      /orb-scope-ch-/.test($('screen-player').className));
+    ok('в настройках есть строка «Цвет канала»', !!row);
+    if (!row) { return; }
+    APP.openSettings();
+    row.click();
+    ok('колесо открылось в режиме канала', APP.state.themeEditorOpen === true);
+    ch = APP.channels()[APP.state.channel];
+    scope = ch ? 'ch:' + ch.id : '';
+    equal('цель колеса — играющий канал', APP.state.themeScope, scope);
+    key(13); /* OK — взять текущий цвет колеса */
+    ok('OK закрывает колесо', APP.state.themeEditorOpen === false);
+    ov = (ch && theme && typeof theme.getScopeOverride === 'function') ?
+      theme.getScopeOverride(scope) : null;
+    ok('override канала записан', !!(ov && ov.accent));
+    if (ch && theme && typeof theme.clearScopeOverride === 'function') {
+      theme.clearScopeOverride(scope);
+    }
+    /* папка: цель — папка-категория канала; BACK отменяет без записи */
+    APP.openSettings();
+    doc.querySelector('#settings-tray .q-pill[data-setting="accent-folder"]').click();
+    ok('колесо открылось в режиме папки', APP.state.themeEditorOpen === true);
+    scope = APP.state.themeScope || '';
+    ok('цель колеса — папка', scope.indexOf('folder:') === 0);
+    key(461); /* BACK */
+    ok('BACK закрывает колесо без записи', APP.state.themeEditorOpen === false &&
+      (!scope || !theme.getScopeOverride(scope)));
+  });
+
   return runSteps(steps);
 }
 
@@ -612,6 +699,28 @@ var MUTATIONS = [
     name: 'Fix 5: AUTO снова печатается как предпочтение',
     search: "return (isFinite(q) && q > 0) ? (q + 'p') : 'AUTO';",
     replace: "return (isFinite(q) && q > 0) ? (q + 'p') : (S.quality + 'p');"
+  },
+  {
+    file: 'js/app.js',
+    name: '2160: engineFor игнорирует HEVC/MP2',
+    search: "    if (info.codec === 'hevc' || info.audio === 'mp2') { return 'native'; }\n" +
+      "    if (info.codec && info.codec !== 'h264') { return 'native'; }\n" +
+      "    if (info.audio && info.audio !== 'aac') { return 'native'; }",
+    replace: "    if (false) { return 'native'; }\n" +
+      "    if (false) { return 'native'; }\n" +
+      "    if (false) { return 'native'; }"
+  },
+  {
+    file: 'js/app.js',
+    name: '2160: qualityAllowed пускает 2160 всем',
+    search: "    return variantInfo(ch, value).codec === 'hevc' && engineFor(ch, value) === 'native';",
+    replace: '    return true;'
+  },
+  {
+    file: 'js/app.js',
+    name: 'метаданные: вариант теряет битрейт',
+    search: '      if (item.vbr > 0) { info.vbr = bitrateKbps(item.vbr); }',
+    replace: '      if (false) { info.vbr = bitrateKbps(item.vbr); }'
   }
 ];
 

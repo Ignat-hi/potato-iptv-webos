@@ -1,0 +1,423 @@
+/* ============================================================
+   Potato IPTV — css/theme.css
+   ------------------------------------------------------------
+   Экран настройки цветов для js/theme.js. Это тот же печатный
+   язык, что и css/style.css: тёплый чёрный грунт, костяная
+   краска, сирень фокуса, янтарь эфира. Никаких SaaS-карточек.
+
+   Цвета здесь — только НИЗКОСПЕЦИФИЧНЫЕ ЗАПАСНЫЕ значения.
+   Разметка добавляет классы .orb-*, сгенерированные движком:
+   они идут позже в <head> и перекрывают эти литералы. Так экран
+   настройки сам показывает выбранную тему, а не фиксированную.
+
+   Ограничения Chromium 38: без CSS-переменных, grid, flex-gap,
+   clamp(), :focus-visible и backdrop-filter. Только flexbox,
+   абсолютное позиционирование, border-radius и печатные оттиски
+   box-shadow с нулевым blur.
+   ============================================================ */
+
+/* ---------- корпус экрана ---------- */
+.theme-editor {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1920px;
+  height: 1080px;
+  background: #000000;
+  color: #F2E5CC;
+  font-family: "LG Smart UI", "Roboto", "Helvetica Neue", Arial, sans-serif;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.theme-editor-hdr {
+  position: absolute;
+  top: 40px;
+  left: 48px;
+  width: 1824px;
+  height: 56px;
+}
+
+.theme-editor-title {
+  float: left;
+  font-family: "Potato Display", "LG Smart UI", Arial, sans-serif;
+  font-size: 44px;
+  line-height: 56px;
+  letter-spacing: 0.04em;
+  color: #F2E5CC;
+}
+
+.theme-editor-scope {
+  float: right;
+  font-family: "Potato Display", "LG Smart UI", Arial, sans-serif;
+  font-size: 26px;
+  line-height: 56px;
+  letter-spacing: 0.03em;
+  color: #9C876D;
+}
+
+.theme-editor-rule {
+  position: absolute;
+  top: 104px;
+  left: 48px;
+  width: 1824px;
+  height: 2px;
+  background: #F2E5CC;
+}
+
+.theme-editor-body {
+  position: absolute;
+  top: 128px;
+  left: 48px;
+  width: 1824px;
+  height: 840px;
+  display: -webkit-flex;
+  display: flex;
+  -webkit-align-items: flex-start;
+  align-items: flex-start;
+}
+
+/* ---------- левая рейка: билеты токенов ---------- */
+.theme-token-rail {
+  width: 744px;
+  height: 840px;
+  padding: 0;
+  margin: 0 40px 0 0;
+}
+
+.theme-token-rail:after {
+  content: "";
+  display: block;
+  clear: both;
+}
+
+.theme-token-column {
+  float: left;
+  width: 356px;
+  margin: 0 32px 0 0;
+}
+
+.theme-token-column.is-last {
+  margin-right: 0;
+}
+
+.theme-group-title {
+  height: 30px;
+  margin: 14px 0 6px 0;
+  font-family: "Potato Display", "LG Smart UI", Arial, sans-serif;
+  font-size: 20px;
+  line-height: 30px;
+  letter-spacing: 0.08em;
+  color: #9C876D;
+}
+
+.theme-group-title.is-first {
+  margin-top: 0;
+}
+
+.theme-token {
+  position: relative;
+  display: block;
+  width: 356px;
+  height: 56px;
+  margin: 0 0 6px 0;
+  padding: 0;
+  border: 0;
+  border-left: 6px solid #5A4A36;
+  background: #171009;
+  color: #F2E5CC;
+  text-align: left;
+  cursor: pointer;
+}
+
+.theme-token.is-focused,
+.theme-token:focus {
+  box-shadow: 6px 6px 0 0 #F2E5CC;
+}
+
+.theme-token-num {
+  position: absolute;
+  top: 0;
+  left: 10px;
+  width: 34px;
+  height: 56px;
+  font-family: "Potato Display", "LG Smart UI", Arial, sans-serif;
+  font-size: 28px;
+  line-height: 56px;
+  text-align: center;
+  color: #9C876D;
+}
+
+.theme-token-swatch {
+  position: absolute;
+  top: 14px;
+  left: 50px;
+  width: 28px;
+  height: 28px;
+  background: #171009;
+  border: 2px solid #5A4A36;
+}
+
+.theme-token-name {
+  position: absolute;
+  top: 0;
+  left: 92px;
+  width: 176px;
+  height: 56px;
+  font-size: 24px;
+  line-height: 56px;
+  white-space: nowrap;
+  overflow: hidden;
+  color: #F2E5CC;
+}
+
+.theme-token-hex {
+  position: absolute;
+  top: 0;
+  right: 10px;
+  width: 76px;
+  height: 56px;
+  font-size: 18px;
+  line-height: 56px;
+  text-align: right;
+  letter-spacing: 0.02em;
+  color: #9C876D;
+}
+
+/* ---------- центр: колесо ---------- */
+.theme-wheel-zone {
+  width: 500px;
+  height: 840px;
+  margin: 0 40px 0 0;
+}
+
+.theme-wheel-frame {
+  position: relative;
+  width: 476px;
+  height: 404px;
+  padding: 20px;
+  border: 2px solid #5A4A36;
+  background: #120C07;
+}
+
+.orb-wheel-canvas {
+  display: block;
+  float: left;
+  width: 360px;
+  height: 360px;
+  margin: 0;
+  background: #000000;
+}
+
+.orb-wheel-value {
+  display: block;
+  float: left;
+  width: 56px;
+  height: 360px;
+  margin: 0 0 0 12px;
+  border: 2px solid #5A4A36;
+  background: #000000;
+}
+
+.theme-wheel-readout {
+  width: 480px;
+  margin: 20px 0 0 0;
+}
+
+.theme-wheel-hex {
+  display: block;
+  font-family: "Potato Display", "LG Smart UI", Arial, sans-serif;
+  font-size: 40px;
+  line-height: 48px;
+  letter-spacing: 0.04em;
+  color: #F2E5CC;
+}
+
+.theme-wheel-hint {
+  display: block;
+  margin: 8px 0 0 0;
+  font-size: 20px;
+  line-height: 28px;
+  color: #9C876D;
+}
+
+.theme-wheel-hint b {
+  font-weight: normal;
+}
+
+/* ---------- правая колонка: пресеты и область ---------- */
+.theme-side {
+  width: 496px;
+  height: 840px;
+}
+
+.theme-side-title {
+  height: 30px;
+  margin: 0 0 10px 0;
+  font-family: "Potato Display", "LG Smart UI", Arial, sans-serif;
+  font-size: 20px;
+  line-height: 30px;
+  letter-spacing: 0.08em;
+  color: #9C876D;
+}
+
+.theme-side-title.is-second {
+  margin-top: 30px;
+}
+
+.theme-preset {
+  display: block;
+  width: 496px;
+  height: 52px;
+  margin: 0 0 8px 0;
+  padding: 0 18px;
+  border: 0;
+  border-left: 6px solid #5A4A36;
+  background: #171009;
+  color: #F2E5CC;
+  font-size: 24px;
+  line-height: 52px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.theme-preset.is-focused,
+.theme-preset:focus {
+  box-shadow: 6px 6px 0 0 #F2E5CC;
+}
+
+.theme-preset-role {
+  float: right;
+  font-size: 18px;
+  color: #9C876D;
+}
+
+.theme-scope-row {
+  width: 496px;
+  height: 56px;
+  margin: 0 0 10px 0;
+}
+
+.theme-scope {
+  float: left;
+  height: 52px;
+  margin: 0 8px 0 0;
+  padding: 0 18px;
+  border: 2px solid #5A4A36;
+  background: #120C07;
+  color: #F2E5CC;
+  font-size: 22px;
+  line-height: 48px;
+  cursor: pointer;
+}
+
+/* активная область красится классами .orb-bg-accent / .orb-accent-ink
+   из разметки: здесь только печатный оттиск, чтобы тема не залипала */
+.theme-scope.is-active {
+  box-shadow: 6px 6px 0 0 #F2E5CC;
+}
+
+.theme-actions {
+  margin: 26px 0 0 0;
+}
+
+.theme-action {
+  display: block;
+  width: 496px;
+  height: 52px;
+  margin: 0 0 8px 0;
+  padding: 0 18px;
+  border: 2px solid #5A4A36;
+  background: #120C07;
+  color: #F2E5CC;
+  font-size: 22px;
+  line-height: 48px;
+  text-align: left;
+  cursor: pointer;
+}
+
+/* опасное действие получает .orb-bd-danger / .orb-danger из разметки */
+
+.theme-action.is-focused,
+.theme-action:focus {
+  box-shadow: 6px 6px 0 0 #F2E5CC;
+}
+
+/* ---------- нижняя строка ---------- */
+.theme-editor-foot {
+  position: absolute;
+  top: 992px;
+  left: 48px;
+  width: 1824px;
+  height: 40px;
+  font-size: 20px;
+  line-height: 40px;
+  color: #9C876D;
+}
+
+/* ---------- предпросмотр билета канала ---------- */
+.theme-preview {
+  width: 496px;
+  height: 150px;
+  margin: 26px 0 0 0;
+  border: 2px solid #5A4A36;
+  background: #171009;
+}
+
+.theme-preview:after {
+  content: "";
+  display: block;
+  clear: both;
+}
+
+.theme-preview-stub {
+  float: left;
+  width: 92px;
+  height: 146px;
+  background: #1D150D;
+  border-right: 2px dashed #5A4A36;
+  text-align: center;
+}
+
+.theme-preview-num {
+  font-family: "Potato Display", "LG Smart UI", Arial, sans-serif;
+  font-size: 44px;
+  line-height: 146px;
+  color: #F2E5CC;
+}
+
+.theme-preview-body {
+  float: left;
+  width: 360px;
+  height: 146px;
+  padding: 18px 20px;
+}
+
+.theme-preview-name {
+  display: block;
+  font-family: "Potato Display", "LG Smart UI", Arial, sans-serif;
+  font-size: 34px;
+  line-height: 42px;
+  color: #F2E5CC;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.theme-preview-meta {
+  display: block;
+  margin: 8px 0 0 0;
+  font-size: 20px;
+  line-height: 28px;
+  color: #9C876D;
+}
+
+.theme-preview-live {
+  display: inline-block;
+  margin: 10px 0 0 0;
+  padding: 0 10px;
+  height: 30px;
+  border: 2px solid #FFB454;
+  font-size: 18px;
+  line-height: 26px;
+  color: #FFB454;
+}

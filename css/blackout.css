@@ -1,0 +1,113 @@
+/* ============================================================
+   Potato IPTV — logo blackout (css/blackout.css)
+   ------------------------------------------------------------
+   Слой чёрных прямоугольников поверх логотипов каналов. Это не
+   накладка «стекла», а выключенные пиксели OLED: только #000000,
+   без alpha, blur, filter и скруглений. Воспроизведение видит
+   чистый чёрный; редактор добавляет тонкую рамку и ручки.
+
+   Стек: #blackout-layer лежит внутри #video-wrap (z-index 3),
+   выше <video> (z-index auto) и ниже .spinner (20) / .banner (18)
+   и всего хрома плеера, который живёт вне #video-wrap.
+
+   Токены «НОЧНОЙ ПЕЧАТИ» повторены литералами: CSS-переменных
+   в Chromium 38 нет.
+     soot   #000000  прямоугольник, тень ручек
+     peat   #171009  плашка подсказки редактора
+     flesh  #F2E5CC  текст подсказки
+     sprout #C89BF0  выбранный прямоугольник, ручки
+     husk   #9C876D  тонкая рамка невыбранных
+   ============================================================ */
+
+.blackout {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 5;                 /* выше видео, ниже баннера и спиннера */
+  pointer-events: none;
+  display: none;
+}
+
+.blackout.is-on { display: block; }
+
+/* ---------- сам логотип: сплошная чёрная заливка ---------- */
+
+.blackout-rect {
+  position: absolute;
+  background: #000000;
+  border: 0;
+  border-radius: 0;
+  opacity: 1;
+  filter: none;
+  -webkit-filter: none;
+  box-shadow: none;
+  -webkit-box-shadow: none;
+  pointer-events: none;
+}
+
+/* ---------- редактор: рамки и ручки только на время правки ----------
+   Воспроизведение не получает ни рамок, ни ручек: render() вообще
+   не создаёт их вне режима редактирования, а эти правила страхуют
+   слой от случайного класса. */
+
+.blackout.is-editing .blackout-rect {
+  /* сплошная линейка без размытия — тот же печатный язык, что у фокуса */
+  box-shadow: 0 0 0 1px #9C876D;
+  -webkit-box-shadow: 0 0 0 1px #9C876D;
+}
+
+.blackout.is-editing .blackout-rect.is-selected {
+  box-shadow: 0 0 0 2px #C89BF0;
+  -webkit-box-shadow: 0 0 0 2px #C89BF0;
+}
+
+.blackout-handle {
+  display: none;
+  position: absolute;
+  width: 16px;
+  height: 16px;
+  background: #C89BF0;
+  box-shadow: 0 0 0 2px #000000;
+  -webkit-box-shadow: 0 0 0 2px #000000;
+}
+
+.blackout.is-editing .blackout-rect.is-selected .blackout-handle {
+  display: block;
+}
+
+.blackout-handle-nw { left: -8px; top: -8px; }
+.blackout-handle-ne { right: -8px; top: -8px; }
+.blackout-handle-sw { left: -8px; bottom: -8px; }
+.blackout-handle-se { right: -8px; bottom: -8px; }
+
+/* ---------- подсказка редактора: тихая печатная полоска ----------
+   Одна строка глаголов, как подсказка панели каналов. Стоит под
+   шапкой (96 px), выше баннера канала, полосы timewarp и панели
+   клавиш — в редакторе ничего не перекрывает. Появляется только
+   при editing === true. */
+
+.blackout-hud {
+  position: absolute;
+  left: 50%;
+  top: 112px;
+  width: 1320px;
+  margin-left: -660px;
+  padding: 10px 20px 12px;
+  background: #171009;
+  border-top: 2px solid #C89BF0;
+  /* сплошной оттиск, без blur — как у баннера и заставки */
+  box-shadow: 8px 8px 0 #000000;
+  -webkit-box-shadow: 8px 8px 0 #000000;
+  color: #F2E5CC;
+  font-family: "Potato Display", "LG Smart UI", "Roboto", Arial, sans-serif;
+  font-size: 24px;
+  line-height: 28px;
+  letter-spacing: 0.02em;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}

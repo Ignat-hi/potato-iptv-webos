@@ -1,0 +1,713 @@
+/* ============================================================
+   Potato IPTV — главный экран (landing / home)
+   ------------------------------------------------------------
+   «НОЧНАЯ ПЕЧАТЬ»: первая полоса эфирной газеты. Номер канала —
+   язык навигации. Часы, номер последнего канала и номера билетов
+   набраны дисплейной гарнитурой как самая крупная типографика;
+   всё остальное тихое: волосяные линейки, тёплый умбр, костяная
+   краска. Логотипов нет намеренно: на главной работают цифры,
+   а плашки каналов остаются на панели.
+
+   Tokens (fixed hex, no CSS custom properties — Chromium 38):
+     soot   #000000  ground
+     peat   #171009  surfaces (warm umber)
+     flesh  #F2E5CC  primary ink / hairlines
+     sprout #C89BF0  focus fill (the whole focused element inverts)
+     tally  #FFB454  live / progress
+     husk   #9C876D  secondary ink
+
+   Runtime: no CSS vars, grid, flex gap, :focus-visible,
+   backdrop-filter, clamp().
+
+   Геометрия рядов обязана совпадать с js/landing.js:
+     билет 176 + 16 = 192, видно 9
+     папка 240 + 16 = 256, видно 7
+     чип   236 + 16 = 252, видно 7
+     окно ряда 1792 px
+   ============================================================ */
+
+@font-face {
+  font-family: "Potato Display";
+  font-style: normal;
+  font-weight: 700;
+  src: url("../assets/fonts/ptsansnarrow-bold.woff") format("woff");
+}
+
+.landing {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1920px;
+  height: 1080px;
+  background: #000000;
+  color: #F2E5CC;
+  font-family: "LG Smart UI", "Roboto", "Helvetica Neue", Arial, sans-serif;
+  overflow: hidden;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-font-smoothing: antialiased;
+}
+
+.landing * {
+  box-sizing: border-box;
+}
+
+/* ============================================================
+   ШАПКА: часы, дата, заголовок, три печатные клавиши
+   ============================================================ */
+.ld-mast {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1920px;
+  height: 112px;
+}
+
+.ld-clock {
+  position: absolute;
+  left: 64px;
+  top: 0;
+  height: 84px;
+  line-height: 84px;
+  font-family: "Potato Display", "LG Smart UI", "Roboto", Arial, sans-serif;
+  font-size: 84px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  color: #F2E5CC;
+  white-space: nowrap;
+}
+
+.ld-date {
+  position: absolute;
+  left: 64px;
+  top: 84px;
+  height: 24px;
+  line-height: 24px;
+  font-size: 20px;
+  letter-spacing: 0.02em;
+  color: #9C876D;
+  white-space: nowrap;
+}
+
+.ld-mast-vrule {
+  position: absolute;
+  left: 360px;
+  top: 24px;
+  width: 2px;
+  height: 64px;
+  background: rgba(242,229,204,0.35);
+}
+
+.ld-title {
+  position: absolute;
+  left: 392px;
+  top: 30px;
+  height: 52px;
+  line-height: 52px;
+  font-family: "Potato Display", "LG Smart UI", "Roboto", Arial, sans-serif;
+  font-size: 40px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  color: #F2E5CC;
+  /* единственный печатный жест шапки — как у заголовка панели */
+  text-shadow: 4px 4px 0 #C89BF0;
+}
+
+.ld-quick {
+  position: absolute;
+  right: 64px;
+  top: 24px;
+  height: 64px;
+  white-space: nowrap;
+  font-size: 0;
+}
+
+/* печатная клавиша: тонкая кремовая рамка, заливка только на фокусе */
+.ld-key {
+  display: inline-block;
+  vertical-align: top;
+  width: 208px;
+  height: 64px;
+  margin-left: 16px;
+  border: 2px solid rgba(242,229,204,0.45);
+  border-radius: 4px;
+  background: rgba(23,16,9,0.55);
+  text-align: center;
+  font-family: "Potato Display", "LG Smart UI", "Roboto", Arial, sans-serif;
+  font-size: 28px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  line-height: 60px;
+  color: #F2E5CC;
+  -webkit-transition: background-color 140ms linear, border-color 140ms linear,
+    color 140ms linear;
+  transition: background-color 140ms linear, border-color 140ms linear,
+    color 140ms linear;
+}
+.ld-key.is-focused {
+  background: #C89BF0;
+  border-color: #C89BF0;
+  color: #171009;
+}
+
+/* ============================================================
+   ЛИНЕЙКИ
+   ============================================================ */
+.ld-rule {
+  position: absolute;
+  left: 0;
+  width: 1920px;
+  height: 2px;
+}
+.ld-rule-mast { top: 112px; background: #F2E5CC; }
+.ld-rule-foot { top: 1006px; background: rgba(242,229,204,0.85); }
+
+/* ============================================================
+   ГЕРОЙ: последний канал — печатный билет во всю ширину полосы
+   ============================================================ */
+.ld-hero {
+  position: absolute;
+  left: 64px;
+  top: 128px;
+  width: 1792px;
+  height: 280px;
+}
+
+.ld-hero-card {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1180px;
+  height: 280px;
+  background: #171009;
+  border-radius: 5px;
+  overflow: hidden;
+  -webkit-transition: background-color 140ms linear;
+  transition: background-color 140ms linear;
+}
+
+/* корешок билета: номер — самый крупный элемент экрана */
+.ld-hero-stub {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 200px;
+  height: 280px;
+  background: #000000;
+  border-right: 2px dashed rgba(242,229,204,0.32);
+}
+.ld-hero-num {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 200px;
+  height: 280px;
+  line-height: 280px;
+  text-align: center;
+  font-family: "Potato Display", "LG Smart UI", "Roboto", Arial, sans-serif;
+  font-size: 112px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: #F2E5CC;
+}
+
+.ld-hero-body {
+  position: absolute;
+  left: 232px;
+  top: 0;
+  right: 0;
+  height: 280px;
+}
+
+.ld-hero-name {
+  position: absolute;
+  left: 0;
+  top: 20px;
+  right: 248px;
+  height: 58px;
+  line-height: 58px;
+  font-family: "Potato Display", "LG Smart UI", "Roboto", Arial, sans-serif;
+  font-size: 46px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: #F2E5CC;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ld-hero-live {
+  position: absolute;
+  right: 28px;
+  top: 30px;
+  height: 28px;
+  line-height: 28px;
+  font-size: 20px;
+  letter-spacing: 0.02em;
+  color: #FFB454;
+  white-space: nowrap;
+}
+
+/* квадратная лампа эфира — оттиск, не светящаяся точка */
+.ld-live-dot {
+  display: inline-block;
+  vertical-align: middle;
+  width: 10px;
+  height: 10px;
+  margin: -3px 10px 0 0;
+  background: #FFB454;
+}
+
+.ld-hero-now {
+  position: absolute;
+  left: 0;
+  top: 92px;
+  right: 248px;
+  height: 34px;
+  line-height: 34px;
+  font-size: 28px;
+  color: #F2E5CC;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ld-hero-time {
+  position: absolute;
+  left: 0;
+  top: 134px;
+  height: 28px;
+  line-height: 28px;
+  font-size: 22px;
+  color: #9C876D;
+  white-space: nowrap;
+}
+
+.ld-hero-stamp {
+  position: absolute;
+  right: 0;
+  bottom: 44px;
+  width: 188px;
+  height: 52px;
+  line-height: 48px;
+  border: 2px solid rgba(242,229,204,0.55);
+  border-radius: 3px;
+  text-align: center;
+  font-family: "Potato Display", "LG Smart UI", "Roboto", Arial, sans-serif;
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #F2E5CC;
+}
+
+/* полоса «сейчас»: янтарь только здесь и только по делу */
+.ld-progress {
+  position: absolute;
+  left: 200px;
+  right: 0;
+  bottom: 0;
+  height: 6px;
+  background: rgba(242,229,204,0.16);
+}
+.ld-progress.is-off { display: none; }
+.ld-progress-fill {
+  display: block;
+  height: 6px;
+  width: 0%;
+  background: #FFB454;
+}
+
+/* фокус — заливка: билет целиком становится сиреневым оттиском */
+.ld-hero-card.is-focused {
+  background: #C89BF0;
+}
+.ld-hero-card.is-focused .ld-hero-stub {
+  background: #000000;
+  border-right-color: rgba(0,0,0,0.38);
+}
+.ld-hero-card.is-focused .ld-hero-num { color: #C89BF0; }
+.ld-hero-card.is-focused .ld-hero-name,
+.ld-hero-card.is-focused .ld-hero-now { color: #171009; }
+.ld-hero-card.is-focused .ld-hero-time { color: rgba(23,16,9,0.72); }
+.ld-hero-card.is-focused .ld-hero-live { color: #171009; }
+.ld-hero-card.is-focused .ld-live-dot { background: #171009; }
+.ld-hero-card.is-focused .ld-hero-stamp {
+  border-color: #171009;
+  color: #171009;
+}
+.ld-hero-card.is-focused .ld-progress { background: rgba(23,16,9,0.22); }
+.ld-hero-card.is-focused .ld-progress-fill { background: #171009; }
+
+/* пустой герой — незаполненный бланк, а не карточка с текстом */
+.ld-hero-card.is-empty {
+  background: rgba(23,16,9,0.35);
+  border: 2px dashed rgba(242,229,204,0.22);
+}
+.ld-hero-empty-title {
+  position: absolute;
+  left: 40px;
+  top: 100px;
+  font-family: "Potato Display", "LG Smart UI", "Roboto", Arial, sans-serif;
+  font-size: 34px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: #F2E5CC;
+}
+.ld-hero-empty-sub {
+  position: absolute;
+  left: 40px;
+  top: 148px;
+  font-size: 22px;
+  color: #9C876D;
+}
+
+/* ============================================================
+   СПРАВКА: типографский оттиск тиража справа от билета
+   ============================================================ */
+.ld-stats {
+  position: absolute;
+  left: 1216px;
+  top: 0;
+  width: 576px;
+  height: 280px;
+}
+.ld-stat {
+  position: absolute;
+  left: 0;
+  width: 576px;
+  height: 92px;
+  border-top: 2px solid rgba(242,229,204,0.18);
+}
+.ld-stat:first-child { top: 0; border-top: 0; }
+.ld-stat:nth-child(2) { top: 94px; }
+.ld-stat:nth-child(3) { top: 188px; }
+.ld-stat-num {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 140px;
+  height: 92px;
+  line-height: 92px;
+  font-family: "Potato Display", "LG Smart UI", "Roboto", Arial, sans-serif;
+  font-size: 56px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: #F2E5CC;
+}
+.ld-stat-label {
+  position: absolute;
+  left: 144px;
+  top: 0;
+  height: 92px;
+  line-height: 92px;
+  font-size: 24px;
+  letter-spacing: 0.02em;
+  color: #9C876D;
+  white-space: nowrap;
+}
+
+/* ============================================================
+   РЯДЫ: заголовок с линейкой + окно карусели
+   ============================================================ */
+.ld-row {
+  position: absolute;
+  left: 64px;
+  width: 1792px;
+}
+.ld-row-favorites { top: 436px; height: 212px; }
+.ld-row-folders { top: 676px; height: 164px; }
+.ld-row-channels { top: 864px; height: 140px; }
+
+.ld-row-head {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1792px;
+  height: 28px;
+}
+
+.ld-row-label {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 280px;
+  height: 28px;
+  line-height: 28px;
+  font-family: "Potato Display", "LG Smart UI", "Roboto", Arial, sans-serif;
+  font-size: 28px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: #9C876D;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  -webkit-transition: color 140ms linear;
+  transition: color 140ms linear;
+}
+
+.ld-row-rule {
+  position: absolute;
+  left: 300px;
+  right: 0;
+  top: 13px;
+  height: 2px;
+  background: rgba(242,229,204,0.18);
+  -webkit-transition: background-color 140ms linear;
+  transition: background-color 140ms linear;
+}
+
+/* активная зона: заголовок светлеет, линейка становится сиреневой */
+.ld-row.is-active .ld-row-label { color: #F2E5CC; }
+.ld-row.is-active .ld-row-rule { background: #C89BF0; }
+
+.ld-viewport {
+  position: absolute;
+  left: 0;
+  top: 36px;
+  width: 1792px;
+  overflow: hidden;
+}
+.ld-row-favorites .ld-viewport { height: 176px; }
+.ld-row-folders .ld-viewport { height: 128px; }
+.ld-row-channels .ld-viewport { height: 104px; }
+
+.ld-rail {
+  display: block;
+  height: 100%;
+  white-space: nowrap;
+  font-size: 0;
+  -webkit-transform: translate3d(0, 0, 0);
+  transform: translate3d(0, 0, 0);
+  -webkit-transition: -webkit-transform 200ms ease-out;
+  transition: transform 200ms ease-out;
+}
+
+/* ---------- билет избранного: номер сверху, имя на корешке ---------- */
+.ld-ticket {
+  display: inline-block;
+  vertical-align: top;
+  width: 176px;
+  height: 176px;
+  margin-right: 16px;
+  background: #171009;
+  border-radius: 4px;
+  overflow: hidden;
+  -webkit-transition: background-color 140ms linear;
+  transition: background-color 140ms linear;
+}
+.ld-ticket-num {
+  display: block;
+  height: 104px;
+  line-height: 104px;
+  text-align: center;
+  font-family: "Potato Display", "LG Smart UI", "Roboto", Arial, sans-serif;
+  font-size: 56px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #F2E5CC;
+}
+.ld-ticket-name {
+  display: block;
+  height: 72px;
+  line-height: 64px;
+  padding: 0 10px;
+  border-top: 2px dashed rgba(242,229,204,0.28);
+  text-align: center;
+  font-family: "Potato Display", "LG Smart UI", "Roboto", Arial, sans-serif;
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  color: #9C876D;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ld-ticket.is-focused { background: #C89BF0; }
+.ld-ticket.is-focused .ld-ticket-num { color: #171009; }
+.ld-ticket.is-focused .ld-ticket-name {
+  color: rgba(23,16,9,0.72);
+  border-top-color: rgba(23,16,9,0.35);
+}
+
+/* ---------- папка: счётчик как крупная цифра, имя снизу ---------- */
+.ld-folder {
+  display: inline-block;
+  vertical-align: top;
+  position: relative;
+  width: 240px;
+  height: 128px;
+  margin-right: 16px;
+  background: #171009;
+  border-radius: 4px;
+  border-top: 3px solid rgba(242,229,204,0.28);
+  -webkit-transition: background-color 140ms linear, border-color 140ms linear;
+  transition: background-color 140ms linear, border-color 140ms linear;
+}
+.ld-folder-count {
+  position: absolute;
+  left: 16px;
+  top: 8px;
+  width: 96px;
+  height: 64px;
+  line-height: 64px;
+  font-family: "Potato Display", "LG Smart UI", "Roboto", Arial, sans-serif;
+  font-size: 52px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: #F2E5CC;
+}
+.ld-folder-name {
+  position: absolute;
+  left: 16px;
+  right: 12px;
+  bottom: 12px;
+  height: 30px;
+  line-height: 30px;
+  font-family: "Potato Display", "LG Smart UI", "Roboto", Arial, sans-serif;
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  color: #9C876D;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ld-folder.is-focused {
+  background: #C89BF0;
+  border-top-color: rgba(23,16,9,0.40);
+}
+.ld-folder.is-focused .ld-folder-count { color: #171009; }
+.ld-folder.is-focused .ld-folder-name { color: rgba(23,16,9,0.72); }
+
+/* ---------- чип «сейчас в эфире»: номер + имя + передача ---------- */
+.ld-chip {
+  display: inline-block;
+  vertical-align: top;
+  position: relative;
+  width: 236px;
+  height: 104px;
+  margin-right: 16px;
+  background: #171009;
+  border-radius: 4px;
+  overflow: hidden;
+  -webkit-transition: background-color 140ms linear;
+  transition: background-color 140ms linear;
+}
+.ld-chip-num {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 74px;
+  height: 104px;
+  line-height: 104px;
+  text-align: center;
+  border-right: 2px dashed rgba(242,229,204,0.28);
+  font-family: "Potato Display", "LG Smart UI", "Roboto", Arial, sans-serif;
+  font-size: 38px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  color: #F2E5CC;
+}
+.ld-chip-name {
+  position: absolute;
+  left: 92px;
+  right: 12px;
+  top: 20px;
+  height: 30px;
+  line-height: 30px;
+  font-family: "Potato Display", "LG Smart UI", "Roboto", Arial, sans-serif;
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  color: #F2E5CC;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ld-chip-now {
+  position: absolute;
+  left: 92px;
+  right: 12px;
+  top: 54px;
+  height: 26px;
+  line-height: 26px;
+  font-size: 18px;
+  letter-spacing: 0.01em;
+  color: #9C876D;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ld-chip.is-focused { background: #C89BF0; }
+.ld-chip.is-focused .ld-chip-num {
+  color: #171009;
+  border-right-color: rgba(23,16,9,0.35);
+}
+.ld-chip.is-focused .ld-chip-name { color: #171009; }
+.ld-chip.is-focused .ld-chip-now { color: rgba(23,16,9,0.72); }
+
+/* ============================================================
+   ПУСТЫЕ СОСТОЯНИЯ: приглашение к действию, не настроение
+   ============================================================ */
+.ld-empty {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1792px;
+}
+.ld-empty-title {
+  display: block;
+  height: 32px;
+  line-height: 32px;
+  font-family: "Potato Display", "LG Smart UI", "Roboto", Arial, sans-serif;
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #F2E5CC;
+}
+.ld-empty-sub {
+  display: block;
+  margin-top: 10px;
+  font-size: 22px;
+  line-height: 28px;
+  color: #9C876D;
+}
+
+/* ============================================================
+   ПОДВАЛ
+   ============================================================ */
+.ld-foot {
+  position: absolute;
+  left: 0;
+  top: 1008px;
+  width: 1920px;
+  height: 72px;
+}
+.ld-hint {
+  position: absolute;
+  left: 64px;
+  top: 0;
+  height: 72px;
+  line-height: 72px;
+  white-space: nowrap;
+  font-size: 24px;
+  letter-spacing: 0.02em;
+  color: #9C876D;
+}
+.ld-hint-item {
+  display: inline-block;
+  margin-right: 48px;
+}
+.ld-hint-item:last-child { margin-right: 0; }
+.ld-foot-brand {
+  position: absolute;
+  right: 64px;
+  top: 0;
+  height: 72px;
+  line-height: 72px;
+  font-family: "Potato Display", "LG Smart UI", "Roboto", Arial, sans-serif;
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: #9C876D;
+}

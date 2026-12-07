@@ -174,6 +174,7 @@ def make_ts(stream_types, with_pat=True, packets=3):
 
 TS_H264_AAC = make_ts([0x1B, 0x0F])
 TS_MP2 = make_ts([0x1B, 0x03])
+TS_MP2_04 = make_ts([0x1B, 0x04])
 TS_HEVC = make_ts([0x24, 0x0F])
 TS_NO_PAT = make_ts([], with_pat=False)
 TS_M2TS = b"".join(b"\x00\x00\x00\x00" + make_ts([0x1B, 0x0F])[i:i + 188]
@@ -275,6 +276,9 @@ def baseline_units(af):
     mp2 = af.classify_streams(af.parse_ts_psi(TS_MP2)["streams"])
     check(mp2["audio"] == "mp2", "кодеки: MP2 0x03 распознан",
           mp2["audio"])
+    mp2_04 = af.classify_streams(af.parse_ts_psi(TS_MP2_04)["streams"])
+    check(mp2_04["audio"] == "mp2", "кодеки: MP2 0x04 распознан",
+          mp2_04["audio"])
     hevc = af.classify_streams(af.parse_ts_psi(TS_HEVC)["streams"])
     check(hevc["video"] == "hevc", "кодеки: HEVC 0x24 распознан",
           hevc["video"])
@@ -425,8 +429,6 @@ def baseline_units(af):
         ("token", {"tokens": {"signed": True}}, "token"),
         ("http", {"https": False}, "http"),
         ("redirects", {"redirects_total": 2}, "redirects"),
-        ("hevc", {"codecs": {"video": "hevc", "audio": "aac"}}, "hevc"),
-        ("mp2", {"codecs": {"video": "h264", "audio": "mp2"}}, "mp2"),
         ("encrypted", {"encrypted": True}, "encrypted"),
         ("slow", {"slow": True}, "slow"),
         ("headers", {"stable_headers": False}, "unstable_headers"),
@@ -437,6 +439,22 @@ def baseline_units(af):
         tier, score, flags = af.score_probe(probe)
         check(tier == "amber" and expected in flags and score < 100,
               f"score: {label} -> amber", (tier, score, flags))
+    for label, pair, expected_flags in (
+        ("hevc", {"video": "hevc", "audio": "aac"}, ("hevc",)),
+        ("mp2 0x03/0x04", {"video": "h264", "audio": "mp2"}, ("mp2",)),
+        ("hevc+mp2", {"video": "hevc", "audio": "mp2"},
+         ("hevc", "mp2")),
+    ):
+        tier, score, flags = af.score_probe(
+            dict(base_probe, codecs=pair))
+        check(tier == "native_only"
+              and all(flag in flags for flag in expected_flags)
+              and score < 100,
+              f"score: {label} -> native_only", (tier, score, flags))
+    mixed = dict(base_probe, codecs={"video": "hevc", "audio": "aac"},
+                 tokens={"signed": True})
+    check(af.score_probe(mixed)[0] == "amber",
+          "score: HEVC вместе с токеном -> amber", af.score_probe(mixed)[:2])
     tier, score, flags = af.score_probe({"ok": False})
     check(tier == "red" and score == 0, "score: dead -> red 0",
           (tier, score))
@@ -486,11 +504,38 @@ def baseline_units(af):
     check("id: 'autofinder-test-channel'" in
           af.emit_roster([amber_only], fmt="js", min_tier="amber"),
           "roster: --min-tier amber включает amber")
+    native = dict(winner, tier="native_only", score=80,
+                  codecs={"video": "hevc", "audio": "aac"},
+                  native_only=True)
+    check(af.emit_roster([native], fmt="js", min_tier="green")
+          .startswith("/* autofinder: нет"),
+          "roster: native_only не проходит при --min-tier green")
+    native_js = af.emit_roster([native], fmt="js", min_tier="amber")
+    check("native_only" in native_js and "engine: 'native'" in native_js
+          and "MSE/hls.js" in native_js,
+          "roster: amber включает native_only с engine native и пометкой MSE",
+          native_js[:180])
+    native_json = json.loads(af.emit_roster([native], fmt="json",
+                                            min_tier="amber"))
+    check(native_json[0].get("engine") == "native"
+          and native_json[0]["_meta"].get("native_only") is True,
+          "roster json: engine native и _meta.native_only", native_json[:1])
+    check("id: 'autofinder-test-channel'" in
+          af.emit_roster([native], fmt="js", min_tier="native_only"),
+          "roster: --min-tier native_only включает native_only")
     check(af.escape_js("a'b\\c") == "a\\'b\\\\c",
           "escape_js: кавычка и слэш", af.escape_js("a'b\\c"))
 
+    native_item = dict(winner, tier="native_only", score=80,
+                       name="Native HEVC", native_only=True,
+                       codecs={"video": "hevc", "audio": "aac"},
+                       notes=["native_only"],
+                       input_url="https://x/native.m3u8",
+                       media={"url": "https://x/native.m3u8"},
+                       resolution=None)
     report = af.build_report([
         winner,
+        native_item,
         {"ok": False, "tier": "red", "score": 0,
          "name": "Мёртвый", "source": "seeds",
          "input_url": "https://x/dead.m3u8?token=secretsecretsecret",
@@ -504,11 +549,16 @@ def baseline_units(af):
           "report: итоги, отказы и победитель")
     check("secretsecretsecret" not in report and "***" in report,
           "report: token замаскирован")
-    summary = af.summarize([winner, {"tier": "red", "reasons": ["http_404"],
-                                     "notes": [], "codecs": {},
-                                     "source": "seeds"}])
-    check(summary["tiers"] == {"green": 1, "amber": 0, "red": 1}
-          and summary["reasons"].get("http_404") == 1,
+    check("native_only" in report and "MSE/hls.js" in report
+          and "Native HEVC" in report,
+          "report: tier native_only, пометка MSE и таблица native-only")
+    summary = af.summarize([winner, native_item,
+                            {"tier": "red", "reasons": ["http_404"],
+                             "notes": [], "codecs": {}, "source": "seeds"}])
+    check(summary["tiers"] == {"green": 1, "native_only": 1, "amber": 0,
+                               "red": 1}
+          and summary["reasons"].get("http_404") == 1
+          and summary["flags"].get("native_only") == 1,
           "summarize: tier-ы и коды", summary)
 
 
@@ -611,6 +661,24 @@ def sabotage_units(af):
             "if False:",
             lambda module: "platform_hls_version" in module.platform_problems(
                 module.parse_playlist(MEDIA_FMP4)),
+        ),
+        (
+            "score_probe: tier native_only потерян",
+            "if set(flags) <= NATIVE_ONLY_FLAGS:",
+            "if False:",
+            lambda module: module.score_probe(
+                {"ok": True, "https": True, "redirects_total": 0,
+                 "tokens": {"signed": False},
+                 "codecs": {"video": "hevc", "audio": "aac"},
+                 "stable_headers": True, "encrypted": False,
+                 "ts_stride": 188})[0] == "native_only",
+        ),
+        (
+            "classify_streams: карта MP2 0x04",
+            '0x04: "mp2",',
+            '0x04: "aac",',
+            lambda module: module.classify_streams(
+                module.parse_ts_psi(TS_MP2_04)["streams"])["audio"] == "mp2",
         ),
     ]
 

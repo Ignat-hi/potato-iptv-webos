@@ -11,8 +11,10 @@
  *       из шапки M3U; иначе ''. Если в списке есть обычный XML и .gz,
  *       предпочитается обычный: .gz напрямую через XHR не читается.
  *
- *   cacheKey(url) -> string
- *       Короткий стабильный ключ localStorage для адреса EPG.
+ *   cacheKey(url, offsetMinutes) -> string
+ *       Короткий стабильный ключ localStorage для адреса EPG и сдвига
+ *       источника (минуты; без аргумента — 0). Смена сдвига меняет ключ,
+ *       поэтому старые времена не переживают настройку.
  *
  *   isFresh(meta, now, ttlMs) -> boolean
  *       meta.savedAt не в будущем и возраст строго меньше ttlMs.
@@ -32,20 +34,27 @@
  *       Ничего не бросает.
  *
  *   serialize(epg, meta) -> string
- *       Компактный JSON кеша (схема v1, программы — массивы). Если в meta
+ *       Компактный JSON кеша (схема v2, программы — массивы). Если в meta
  *       заданы from/to (epoch ms или Date), в кеш попадают только программы,
- *       пересекающиеся с окном.
+ *       пересекающиеся с окном. meta.offsetMinutes пишется в кеш и входит
+ *       в ключ; rich-поля (subTitle, episode, isNew/isLive/isPremiere/
+ *       isRepeat) добавляются к программе только когда они есть.
  *
- *   parseCache(json) -> { version, savedAt, channels, programmes } | null
+ *   parseCache(json) -> { version, savedAt, offsetMinutes, channels,
+ *                         programmes } | null
  *       Разбор и валидация кеша. URL в кеше не хранится (креды Xtream).
- *       Битый JSON, чужая версия схемы, отсутствие обязательных полей или
- *       array-like вместо массивов -> null. Кривые элементы пропускаются.
+ *       Битый JSON, чужая версия схемы (v1 отвергается), отсутствие
+ *       обязательных полей или array-like вместо массивов -> null.
+ *       Кривые элементы пропускаются.
  *
  *   create(options) -> { refresh, apply, status, clearCache }
  *       options: m3uText, url, request(url, cb(err, text)), storage,
  *                now (функция или число), ttlMs, windowBeforeMs,
  *                windowAfterMs, limit, perChannel, anchor, lang, timeoutMs,
- *                onUpdate(epg, meta).
+ *                offsetMinutes, onUpdate(epg, meta).
+ *       offsetMinutes — сдвиг времени источника; явное значение важнее карты
+ *       OrbitEpg.setSourceOffset(url). Сдвиг передаётся в parseXmltv и входит
+ *       в ключ кеша, поэтому его изменение перечитывает источник.
  *       По умолчанию: request — XHR (завершение по onload/onerror/ontimeout),
  *       storage — window.localStorage (в try/catch), now — Date.now,
  *       ttl — 1 час, окно — [-6ч, +24ч], timeoutMs — 2 минуты.
@@ -72,8 +81,8 @@
  *           clearCache). done вызывается ровно один раз.
  *
  *       apply(channels) -> число сопоставленных (0, пока данных нет).
- *       status() -> { url, key, hasData, fromCache, savedAt, channels,
- *                     programmes, loading, cached, error };
+ *       status() -> { url, key, offsetMinutes, hasData, fromCache, savedAt,
+ *                     channels, programmes, loading, cached, error };
  *                     url — БЕЗ кредов (userinfo и username/password в query
  *                     заменены на ***), channels/programmes — размеры текущего
  *                     EPG, cached — данные подтверждены storage (успешная
@@ -82,13 +91,18 @@
  *       clearCache() -> true; удаляет кеш, отменяет незавершённый refresh
  *                    (его done получает 'superseded') и сбрасывает данные.
  *
- * Формат кеша v1 (только нужное окно, короткие массивы):
- *   { "v": 1, "savedAt": <ms>,
+ * Формат кеша v2 (только нужное окно, короткие массивы):
+ *   { "v": 2, "savedAt": <ms>, "o": <offsetMinutes>,
  *     "channels":   [ ["id", ["display name", ...]], ... ],
- *     "programmes": [ ["channel", start, stop, "title"], ... ] }
- *   URL намеренно не пишется; desc/category/icon не сохраняются — кеш нужен
- *   только для «сейчас/далее». При переполнении (> MAX_CACHE_PROGRAMMES)
- *   программы детерминированно урезаются по каналам, а не отбрасываются.
+ *     "programmes": [ ["channel", start, stop, "title",
+ *                      "subTitle", "episode", flags], ... ] }
+ *   subTitle/episode/flags добавляются только если непусты, поэтому обычная
+ *   программа остаётся массивом из 4 элементов. flags: 1=new, 2=live,
+ *   4=premiere, 8=repeat. URL намеренно не пишется; desc/category/icon не
+ *   сохраняются. При переполнении (> MAX_CACHE_PROGRAMMES) программы
+ *   детерминированно урезаются по каналам, а не отбрасываются. Ключ
+ *   включает offsetMinutes; кеши схемы v1 больше не читаются и выметаются
+ *   вместе со старым префиксом.
  *
  * Проверки: node tests/epglive.test.js ./js/epglive.js ./js/epg.js
  * Саботаж:  node tests/epglive.test.js ./js/epglive.js ./js/epg.js --self-test
@@ -96,8 +110,10 @@
 (function (root) {
   'use strict';
 
-  var CACHE_VERSION = 1;
-  var CACHE_PREFIX = 'orbit.epg.v1.';
+  var CACHE_VERSION = 2;
+  var CACHE_PREFIX = 'orbit.epg.v2.';
+  /* Старый префикс: v1-кеши не читаются, но их ключи должны выметаться. */
+  var LEGACY_CACHE_PREFIX = 'orbit.epg.v1.';
   var HTTP_PATTERN = /^https?:\/\//i;
   var SECRET_PARAM_PATTERN = /^(?:username|user|password|pass|login|auth|token|api_key|apikey)$/i;
   var DEFAULT_TTL_MS = 3600000;             /* 1 час */
@@ -153,6 +169,29 @@
       return fallback;
     }
     return value;
+  }
+
+  /* Сдвиг — целые минуты, как в OrbitEpg.parseXmltv: настройки шагают по
+     30 минут, а дробь сделала бы ключ кеша нестабильным. */
+  function offsetMinutesOf(value) {
+    var number = value;
+    if (typeof number === 'string') {
+      number = trimText(number) === '' ? NaN : Number(number);
+    }
+    if (!isFiniteNumber(number)) {
+      return 0;
+    }
+    return Math.round(number);
+  }
+
+  /* Битовая упаковка rich-флагов в кеше: 1=new, 2=live, 4=premiere, 8=repeat. */
+  function programmeFlags(item) {
+    var flags = 0;
+    if (item.isNew) { flags += 1; }
+    if (item.isLive) { flags += 2; }
+    if (item.isPremiere) { flags += 4; }
+    if (item.isRepeat) { flags += 8; }
+    return flags;
   }
 
   function epgApi() {
@@ -264,8 +303,8 @@
     return '';
   }
 
-  function cacheKey(url) {
-    return CACHE_PREFIX + hashText(trimText(url));
+  function cacheKey(url, offsetMinutes) {
+    return CACHE_PREFIX + hashText(trimText(url) + '|' + offsetMinutesOf(offsetMinutes));
   }
 
   function isFresh(meta, now, ttlMs) {
@@ -339,6 +378,7 @@
       if (savedAt === null) {
         savedAt = 0;
       }
+      var offsetMinutes = offsetMinutesOf(info.offsetMinutes);
       var channels = [];
       var programmes = [];
       var list = isArrayLike(epg.channels) ? epg.channels : [];
@@ -381,7 +421,22 @@
         if (!overlapsWindow(start, stop, from, to)) {
           continue;
         }
-        programmes.push([channelId, start, stop, trimText(item.title)]);
+        /* Rich-поля — хвостом и только когда они есть: обычная программа
+           остаётся массивом из 4 элементов и не раздувает квоту. */
+        var subTitle = trimText(item.subTitle);
+        var episode = trimText(item.episode);
+        var flags = programmeFlags(item);
+        var entry = [channelId, start, stop, trimText(item.title)];
+        if (subTitle || episode || flags) {
+          entry.push(subTitle);
+          if (episode || flags) {
+            entry.push(episode);
+            if (flags) {
+              entry.push(flags);
+            }
+          }
+        }
+        programmes.push(entry);
       }
       /* URL в кеш не пишем: у Xtream в xmltv.php лежат username/password,
          а localStorage на телевизоре переживает приложение. Ключ кеша —
@@ -389,6 +444,7 @@
       return JSON.stringify({
         v: CACHE_VERSION,
         savedAt: savedAt,
+        o: offsetMinutes,
         channels: channels,
         programmes: programmes
       });
@@ -412,6 +468,7 @@
       if (!isFiniteNumber(raw.savedAt)) {
         return null;
       }
+      var offsetMinutes = offsetMinutesOf(raw.o);
       /* Только настоящие массивы: array-like с length:1e9 повесил бы
          разбор (и загрузку ТВ) на миллиард итераций. */
       if (!Array.isArray(raw.channels) || !Array.isArray(raw.programmes)) {
@@ -458,16 +515,25 @@
         if (stop < start) {
           stop = start;
         }
+        var flags = (isFiniteNumber(item[6]) && item[6] >= 0 && item[6] <= 15) ?
+          Math.floor(item[6]) : 0;
         programmes.push({
           channel: channelId,
           start: start,
           stop: stop,
-          title: typeof item[3] === 'string' ? trimText(item[3]) : ''
+          title: typeof item[3] === 'string' ? trimText(item[3]) : '',
+          subTitle: typeof item[4] === 'string' ? trimText(item[4]) : '',
+          episode: typeof item[5] === 'string' ? trimText(item[5]) : '',
+          isNew: (flags & 1) !== 0,
+          isLive: (flags & 2) !== 0,
+          isPremiere: (flags & 4) !== 0,
+          isRepeat: (flags & 8) !== 0
         });
       }
       return {
         version: CACHE_VERSION,
         savedAt: raw.savedAt,
+        offsetMinutes: offsetMinutes,
         channels: channels,
         programmes: programmes
       };
@@ -799,6 +865,21 @@
       perChannel = Math.floor(perChannel);
     }
     var lang = trimText(config.lang).toLowerCase();
+    /* Сдвиг источника: явный option важнее карты OrbitEpg.setSourceOffset(url).
+       Пересчитывается на каждый refresh, чтобы смена карты сменила ключ кеша
+       и перечитала программу, а не отдала старые времена из storage. */
+    var fixedOffset = (config.offsetMinutes !== undefined && config.offsetMinutes !== null) ?
+      offsetMinutesOf(config.offsetMinutes) : null;
+    function currentOffset() {
+      if (fixedOffset !== null) {
+        return fixedOffset;
+      }
+      var api = epgApi();
+      if (api && typeof api.sourceOffset === 'function') {
+        return offsetMinutesOf(api.sourceOffset(url));
+      }
+      return 0;
+    }
     /* Опорное время для perChannel (epoch ms, Date или функция): без него
        6-часовой look-back съедает бюджет, и now/next остаются пустыми.
        Функция пересчитывается на каждый разбор: число, снятое один раз при
@@ -841,6 +922,7 @@
         onUpdate(state.epg, {
           savedAt: meta.savedAt,
           url: redactUrl(meta.url),
+          offsetMinutes: offsetMinutesOf(meta.offsetMinutes),
           fromCache: !!fromCache,
           error: reason || ''
         });
@@ -849,16 +931,21 @@
       }
     }
 
-    function readStored() {
+    function readStored(offsetMinutes) {
       if (!storage || typeof storage.getItem !== 'function') {
         return null;
       }
       try {
-        var raw = storage.getItem(cacheKey(url));
+        var raw = storage.getItem(cacheKey(url, offsetMinutes));
         if (!raw || typeof raw !== 'string') {
           return null;
         }
         var cache = parseCache(raw);
+        /* Ключ уже содержит сдвиг, но кеш обязан подтвердить его сам:
+           иначе подмена/коллизия отдала бы времена из чужого пояса. */
+        if (cache && cache.offsetMinutes !== offsetMinutes) {
+          return null;
+        }
         /* Пустой кеш (0 программ) не считается данными: он бы отдал пустой
            EPG и заблокировал сеть на весь TTL. */
         if (cache && !cache.programmes.length) {
@@ -884,7 +971,9 @@
         var key;
         for (position = 0; position < count; position++) {
           key = storage.key(position);
-          if (typeof key === 'string' && key.indexOf(CACHE_PREFIX) === 0 && key !== keepKey) {
+          if (typeof key === 'string' && key !== keepKey &&
+              (key.indexOf(CACHE_PREFIX) === 0 ||
+                key.indexOf(LEGACY_CACHE_PREFIX) === 0)) {
             doomed.push(key);
           }
         }
@@ -908,7 +997,7 @@
         if (!json) {
           return false;
         }
-        var key = cacheKey(url);
+        var key = cacheKey(url, meta && meta.offsetMinutes);
         try {
           storage.setItem(key, json);
           return true;
@@ -937,7 +1026,11 @@
 
     function adoptCache(cache) {
       state.epg = { channels: cache.channels, programmes: cache.programmes };
-      state.meta = { savedAt: cache.savedAt, url: url };
+      state.meta = {
+        savedAt: cache.savedAt,
+        url: url,
+        offsetMinutes: cache.offsetMinutes
+      };
       state.hasData = true;
       state.fromCache = true;
       state.cached = true;
@@ -1015,7 +1108,8 @@
       }
       try {
         var stamp = nowMs();
-        var cache = readStored();
+        var offsetMinutes = currentOffset();
+        var cache = readStored(offsetMinutes);
         var adopted = false;
         /* Старый кеш не должен затирать более свежие данные в памяти. */
         if (cache && (!state.hasData || cache.savedAt >= state.meta.savedAt)) {
@@ -1085,7 +1179,8 @@
               limit: limit,
               perChannel: perChannel,
               anchor: anchorValue,
-              lang: lang
+              lang: lang,
+              offsetMinutes: offsetMinutes
             });
           } catch (parseError) {
             parsed = null;
@@ -1102,11 +1197,16 @@
           var meta = {
             savedAt: responseStamp,
             url: url,
+            offsetMinutes: offsetMinutes,
             from: responseStamp - windowBeforeMs,
             to: responseStamp + windowAfterMs
           };
           state.epg = epg;
-          state.meta = { savedAt: responseStamp, url: url };
+          state.meta = {
+            savedAt: responseStamp,
+            url: url,
+            offsetMinutes: offsetMinutes
+          };
           state.hasData = true;
           state.fromCache = false;
           state.lastError = '';
@@ -1142,9 +1242,11 @@
     }
 
     function status() {
+      var offsetMinutes = currentOffset();
       return {
         url: redactUrl(url),
-        key: cacheKey(url),
+        key: cacheKey(url, offsetMinutes),
+        offsetMinutes: offsetMinutes,
         hasData: state.hasData,
         fromCache: state.fromCache,
         savedAt: state.meta.savedAt,
@@ -1163,13 +1265,14 @@
       }
       try {
         if (storage && typeof storage.removeItem === 'function') {
-          storage.removeItem(cacheKey(url));
+          storage.removeItem(cacheKey(url, currentOffset()));
+          storage.removeItem(LEGACY_CACHE_PREFIX + hashText(trimText(url)));
         }
       } catch (error) {
         /* удаление кеша не должно ломать приложение */
       }
       state.epg = { channels: [], programmes: [] };
-      state.meta = { savedAt: 0, url: url };
+      state.meta = { savedAt: 0, url: url, offsetMinutes: currentOffset() };
       state.hasData = false;
       state.fromCache = false;
       state.cached = false;

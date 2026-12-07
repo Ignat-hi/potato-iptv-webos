@@ -1,5 +1,9 @@
 # Сборка: воспроизводится из исходников (python tools/build_ipk.py)
 dist/
+orbit-ipk-integration/
+
+# Сырые выгрузки страниц разведки каналов (в пакет не идут)
+page.html
 
 # Кэши инструментов
 __pycache__/
@@ -12,3 +16,6 @@ __pycache__/
 # Внешние заготовки, не относящиеся к приложению
 Icon Pack/
 Rough design template/
+
+# Сгенерированные сэмплы для HW-зонда (tools/hw-probe, не в IPK)
+tools/hw-probe/samples/

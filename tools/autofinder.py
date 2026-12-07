@@ -19,15 +19,18 @@ js/channels.js, вместе с полным evidence в dist/autofinder/verifie
      MP2 0x03/0x04 и HEVC 0x24 не пропускаются молча, а помечаются);
   4. измеряются статус, задержка и байты, считаются редиректы, ищутся
      token/signature-параметры и намёки на короткий срок действия;
-  5. результат получает tier green/amber/red, score и коды отказа.
+  5. результат получает tier green/native_only/amber/red, score и коды отказа.
 
 Tier-ы:
-  green — H.264 + AAC в TS, без токенов, без редиректов, https, стабильные
-          заголовки, без платформенных ограничений webOS 3.0;
-  amber — рабочий поток, но с подписью/токеном, MP2/HEVC, редиректами,
-          http-only, шифрованием или нестандартным TS;
-  red   — мёртвый, не HLS, не разобрался, платформенно несовместим
-          (fMP4, HLS > 3, EXT-X-MEDIA и т.п.) или без видео/звука.
+  green       — H.264 + AAC в TS, без токенов, без редиректов, https,
+                стабильные заголовки, без платформенных ограничений webOS 3.0;
+  native_only — единственная особенность — HEVC-видео и/или MP2-аудио: это
+                декодирует только нативная медиа-трубка webOS 3.0, MSE/hls.js
+                такие кодеки не воспроизводит;
+  amber       — прочий рабочий поток: подпись/токен, редиректы, http-only,
+                шифрование, нестандартный TS или кодек вместе с другим флагом;
+  red         — мёртвый, не HLS, не разобрался, платформенно несовместим
+                (fMP4, HLS > 3, EXT-X-MEDIA и т.п.) или без видео/звука.
 
 Запуск (зависимостей нет, только стандартная библиотека):
 
@@ -159,6 +162,7 @@ FLAG_TEXT = {
     "short_expiry": "подпись истекает меньше чем через 7 суток",
     "hevc": "HEVC/H.265 вместо H.264",
     "mp2": "MP2/MP1 аудио вместо AAC",
+    "native_only": "только нативный pipeline: MSE/hls.js не декодирует HEVC/MP2",
     "mpeg2video": "MPEG-2 видео вместо H.264",
     "audio_other": "аудио не AAC (AC-3/private/LATM)",
     "encrypted": "сегменты зашифрованы (#EXT-X-KEY)",
@@ -205,6 +209,9 @@ AUDIO_STREAM_TYPES = {
     0x81: "ac3",
     0x87: "eac3",
 }
+# HEVC и MP2 декодирует только нативная медиа-трубка webOS 3.0; Chromium 38 и
+# hls.js 0.14 их не воспроизводят, поэтому такие потоки нельзя отдавать в MSE.
+NATIVE_ONLY_FLAGS = {"hevc", "mp2"}
 STREAM_TYPE_NAMES = {
     0x01: "MPEG-1 video",
     0x02: "MPEG-2 video",
@@ -1155,7 +1162,7 @@ class HttpClient:
             self._local.opener = opener
         return opener
 
-    def _request_once(self, url, max_bytes, partial=False, headers=None):
+    def _request_once(self, url, max_bytes, headers=None):
         request_headers = {
             "User-Agent": self.ua,
             "Accept": "*/*",
@@ -1251,13 +1258,13 @@ class HttpClient:
                               "error_code": "network_error",
                               "attempts": attempts}
 
-    def fetch(self, url, max_bytes, partial=False, headers=None):
-        """GET с ручными редиректами; body может быть обрезан при partial."""
+    def fetch(self, url, max_bytes, headers=None):
+        """GET с ручными редиректами; флаг truncated сообщает об обрезке."""
         started = time.monotonic()
         redirects = []
         current = url
         total_attempts = 0
-        for hop in range(MAX_REDIRECTS + 1):
+        for _hop in range(MAX_REDIRECTS + 1):
             if self.remaining() <= 0:
                 return {"error": "дедлайн прогона истёк",
                         "error_code": "deadline_exceeded",
@@ -1266,7 +1273,7 @@ class HttpClient:
             if problem:
                 return {"error": problem, "error_code": problem,
                         "redirects": redirects, "attempts": total_attempts}
-            result = self._request_once(current, max_bytes, partial, headers)
+            result = self._request_once(current, max_bytes, headers)
             total_attempts += result.get("attempts", 1)
             if result.get("redirect") is not None:
                 location = result["redirect"]
@@ -1677,8 +1684,7 @@ def probe_candidate(candidate, opts, deadline=None):
         segment_tokens.append(detect_tokens(segment_url))
         if not segment_url.lower().startswith("https://"):
             result["https"] = False
-        response = client.fetch(segment_url, MAX_SEGMENT_BYTES,
-                                partial=True)
+        response = client.fetch(segment_url, MAX_SEGMENT_BYTES)
         result["redirects_total"] += len(response.get("redirects") or [])
         if (response.get("final_url") or "").lower().startswith("http://"):
             result["https"] = False
@@ -1814,6 +1820,9 @@ def probe_candidate(candidate, opts, deadline=None):
             result["notes"].append(flag)
     result["tier"] = tier
     result["score"] = score
+    result["native_only"] = tier == "native_only"
+    if result["native_only"] and "native_only" not in result["notes"]:
+        result["notes"].append("native_only")
     return _finalize(result, started, token_lists + segment_tokens)
 
 
@@ -1847,7 +1856,7 @@ def _merge_tokens(token_dicts):
 
 
 def score_probe(probe):
-    """-> (tier, score 1..100, flags). Чистая функция, без сети."""
+    """-> (tier, score 1..100, flags). tier: green/native_only/amber/red."""
     if not probe.get("ok"):
         return "red", 0, []
     flags = []
@@ -1906,8 +1915,11 @@ def score_probe(probe):
     if "slow" in flags:
         score -= 10
     score = max(1, min(100, int(round(score))))
-    tier = "green" if not flags else "amber"
-    return tier, score, flags
+    if not flags:
+        return "green", score, flags
+    if set(flags) <= NATIVE_ONLY_FLAGS:
+        return "native_only", score, flags
+    return "amber", score, flags
 
 
 # ---------------------------------------------------------------------------
@@ -2095,6 +2107,8 @@ def roster_record(result, used_ids=None):
     codec_text = "+".join(
         text.upper() for text in (codecs.get("video"), codecs.get("audio"))
         if text) or "-"
+    native_only = (bool(result.get("native_only"))
+                   or result.get("tier") == "native_only")
     record = {
         "id": channel_id,
         "name": name,
@@ -2105,6 +2119,7 @@ def roster_record(result, used_ids=None):
             "tier": result.get("tier"),
             "score": result.get("score"),
             "codecs": codec_text,
+            "native_only": native_only,
             "resolution": (f"{resolution[0]}x{resolution[1]}"
                            if resolution else None),
             "latency_ms": result.get("latency_ms"),
@@ -2112,6 +2127,8 @@ def roster_record(result, used_ids=None):
             "source_url": result.get("input_url"),
         },
     }
+    if native_only:
+        record["engine"] = "native"
     return record
 
 
@@ -2123,7 +2140,7 @@ def escape_js(value):
 
 def emit_roster(results, fmt="js", min_tier="green", limit=20):
     """Печатает JS/JSON-фрагмент. js/channels.js не трогается."""
-    order = {"green": 0, "amber": 1}
+    order = {"green": 0, "native_only": 1, "amber": 2}
     min_rank = order.get(min_tier, 0)
     picked = [item for item in results
               if item.get("ok") and order.get(item.get("tier"), 9) <= min_rank]
@@ -2136,10 +2153,12 @@ def emit_roster(results, fmt="js", min_tier="green", limit=20):
     lines = []
     for record in records:
         meta = record["_meta"]
+        note = (" · только нативный pipeline: MSE/hls.js не декодирует"
+                if meta.get("native_only") else "")
         lines.append(
             f"  /* autofinder: {meta['tier']} {meta['score']} · "
             f"{meta['codecs']} · {meta['resolution'] or 'разрешение н/д'} · "
-            f"{meta['latency_ms']} мс */")
+            f"{meta['latency_ms']} мс{note} */")
         streams = ", ".join(
             f"'{key}': '{escape_js(url)}'"
             for key, url in record["streams"].items())
@@ -2148,6 +2167,8 @@ def emit_roster(results, fmt="js", min_tier="green", limit=20):
         lines.append(f"    name: '{escape_js(record['name'])}',")
         lines.append(f"    group: '{escape_js(record['group'])}',")
         lines.append(f"    logo: '{escape_js(record['logo'])}',")
+        if record.get("engine"):
+            lines.append(f"    engine: '{escape_js(record['engine'])}',")
         lines.append(f"    streams: {{ {streams} }}")
         lines.append("  },")
     if not lines:
@@ -2181,7 +2202,7 @@ def summarize(results):
     return {
         "total": len(results),
         "tiers": {key: tiers.get(key, 0)
-                  for key in ("green", "amber", "red")},
+                  for key in ("green", "native_only", "amber", "red")},
         "sources": dict(sources),
         "reasons": dict(reasons.most_common()),
         "flags": dict(flags.most_common()),
@@ -2224,8 +2245,12 @@ def build_report(results, meta):
                  "`0x03`/`0x04`, HEVC `0x24`.")
     lines.append("5. Результат получает tier и score. `green` — H.264+AAC "
                  "в TS без токенов, редиректов и платформенных ограничений; "
-                 "`amber` — рабочий поток с подписью, MP2/HEVC, http или "
-                 "редиректами; `red` — мёртвый/неразобранный/несовместимый.")
+                 "`native_only` — единственная особенность это HEVC-видео "
+                 "и/или MP2-аудио: такой поток играет только нативной "
+                 "медиа-трубкой webOS 3.0, MSE/hls.js его не декодирует; "
+                 "`amber` — прочий рабочий поток с подписью, http, "
+                 "редиректами или кодеком вместе с другим флагом; `red` — "
+                 "мёртвый/неразобранный/несовместимый.")
     lines.append("")
     lines.append("Платформенные правила повторяют `tools/check_streams.js`: "
                  "HLS v3, без `#EXT-X-MEDIA`, `#EXT-X-MAP`/fMP4, "
@@ -2238,6 +2263,7 @@ def build_report(results, meta):
     lines.append("|---|---:|")
     lines.append(f"| кандидатов | {summary['total']} |")
     lines.append(f"| green | {summary['tiers']['green']} |")
+    lines.append(f"| native_only | {summary['tiers']['native_only']} |")
     lines.append(f"| amber | {summary['tiers']['amber']} |")
     lines.append(f"| red | {summary['tiers']['red']} |")
     for source, count in sorted(summary["sources"].items()):
@@ -2254,6 +2280,9 @@ def build_report(results, meta):
     lines.append("")
 
     winners = [item for item in results if item.get("tier") == "green"]
+    if not winners:
+        winners = [item for item in results
+                   if item.get("tier") == "native_only"][:10]
     if not winners:
         winners = [item for item in results if item.get("tier") == "amber"][:10]
     lines.append("## Победители")
@@ -2282,6 +2311,37 @@ def build_report(results, meta):
         if len(winners) > 40:
             lines.append("")
             lines.append(f"Показаны первые 40 из {len(winners)}.")
+    lines.append("")
+    native_only = [item for item in results
+                   if item.get("tier") == "native_only"]
+    lines.append("## Native-only (нативный pipeline)")
+    lines.append("")
+    if not native_only:
+        lines.append("В этом прогоне потоков native_only нет.")
+    else:
+        lines.append("HEVC-видео и/или MP2-аудио декодирует только нативная "
+                     "медиа-трубка webOS 3.0. MSE/hls.js такие потоки не "
+                     "воспроизводит: HEVC нет в Chromium 38, MP2 нет в "
+                     "codec map и в TS-remuxer hls.js. В ростере они идут "
+                     "только при `--min-tier amber` и с `engine: 'native'`.")
+        lines.append("")
+        lines.append("| # | tier | score | канал | кодеки | разрешение | "
+                     "задержка | URL |")
+        lines.append("|---:|---|---:|---|---|---|---:|---|")
+        for index, item in enumerate(native_only[:40], 1):
+            codecs = item.get("codecs") or {}
+            codec_text = "+".join(
+                text.upper() for text in (codecs.get("video"),
+                                          codecs.get("audio")) if text) or "-"
+            resolution = item.get("resolution")
+            res_text = (f"{resolution[0]}x{resolution[1]}"
+                        if resolution else "-")
+            safe_url = mask_url(result_url(item)).replace("|", "\\|")
+            lines.append(
+                f"| {index} | {item.get('tier')} | {item.get('score')} | "
+                f"{str(item.get('name') or '-').replace('|', '\\|')} | "
+                f"{codec_text} | {res_text} | {item.get('latency_ms')} мс | "
+                f"`{safe_url}` |")
     lines.append("")
     lines.append("Полные URL с токенами — в `dist/autofinder/verified.json` "
                  "и в выводе `--emit-roster`; в отчёте значения токенов "
@@ -2317,7 +2377,7 @@ def build_report(results, meta):
 
     flag_counts = summary["flags"]
     if flag_counts:
-        lines.append("## Флаги amber/notes")
+        lines.append("## Флаги amber/native-only/notes")
         lines.append("")
         lines.append("| флаг | сколько | смысл |")
         lines.append("|---|---:|---|")
@@ -2487,8 +2547,11 @@ def build_parser():
                         help="напечатать JS/JSON-фрагмент для channels.js")
     output.add_argument("--roster-format", choices=("js", "json"),
                         default="js", help="формат --emit-roster")
-    output.add_argument("--min-tier", choices=("green", "amber"),
-                        default="green", help="минимальный tier для ростера")
+    output.add_argument("--min-tier",
+                        choices=("green", "native_only", "amber"),
+                        default="green",
+                        help="минимальный tier для ростера: "
+                             "green ⊂ native_only ⊂ amber")
     output.add_argument("--roster-limit", type=int, default=20, metavar="N",
                         help="сколько записей в ростере (0 = все)")
     output.add_argument("--quiet", action="store_true",

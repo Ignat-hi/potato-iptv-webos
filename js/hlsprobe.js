@@ -110,9 +110,9 @@
   var DEFAULT_TIMEOUT = 8000;
   var MAX_VERSION = 3;
 
-  var ABSOLUTE_URI = /^[a-z][a-z0-9+.\-]*:/i;
-  var SCHEME_PREFIX = /^([a-z][a-z0-9+.\-]*:)\/\//i;
-  var ORIGIN_PATTERN = /^([a-z][a-z0-9+.\-]*:\/\/[^\/?#]*)([^?#]*)(?:\?[^#]*)?(?:#.*)?$/i;
+  var ABSOLUTE_URI = /^[a-z][a-z0-9+.-]*:/i;
+  var SCHEME_PREFIX = /^([a-z][a-z0-9+.-]*:)\/\//i;
+  var ORIGIN_PATTERN = /^([a-z][a-z0-9+.-]*:\/\/[^/?#]*)([^?#]*)(?:\?[^#]*)?(?:#.*)?$/i;
   var M4S_PATTERN = /\.m4s(?:[?#]|$)/i;
   var RESOLUTION_PATTERN = /(\d+)[xX](\d+)/;
   var ATTRIBUTE_LINE = /([^=]*)=(.*)/;
@@ -636,7 +636,7 @@
     var duplicate;
     var badge;
     for (index = 0; index < list.length; index++) {
-      if (hasVideo(list[index])) {
+      if (list[index] && !list[index].rejected && hasVideo(list[index])) {
         anyVideo = true;
         break;
       }
@@ -1338,7 +1338,6 @@
       'v.m3u8'
     ].join('\n');
     var manifest;
-    var variant;
     var ranked;
     var tiers;
     var calls;

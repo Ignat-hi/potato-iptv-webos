@@ -422,11 +422,11 @@ img { -webkit-user-drag: none; border: 0; }
 }
 .banner-sub {
   margin-top: 12px;
-  font-size: 24px;
-  line-height: 28px;
+  font-size: 28px;
+  line-height: 32px;
   font-weight: 400;
   letter-spacing: 0.02em;
-  color: #9C876D;
+  color: rgba(242,229,204,0.78);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -454,7 +454,8 @@ img { -webkit-user-drag: none; border: 0; }
   visibility: visible;
   -webkit-transition-delay: 0s, 0s;
   transition-delay: 0s, 0s;
-  box-shadow: 12px 12px 0 #C89BF0;
+  /* тёмный контур держит карточку на любом, в том числе светлом кадре */
+  box-shadow: 0 0 0 2px #171009, 12px 12px 0 #C89BF0;
 }
 .errcard-tech {
   position: absolute;
@@ -550,7 +551,7 @@ img { -webkit-user-drag: none; border: 0; }
   transform: translate3d(0, 0, 0);
   -webkit-transition-delay: 0s, 0s, 0s;
   transition-delay: 0s, 0s, 0s;
-  box-shadow: 6px 6px 0 rgba(0,0,0,0.35);
+  box-shadow: 0 0 0 2px #171009, 6px 6px 0 rgba(0,0,0,0.35);
 }
 
 /* ---------- bottom control bar: three floating keys ---------- */
@@ -569,9 +570,10 @@ img { -webkit-user-drag: none; border: 0; }
   top: 36px;
   width: 92px;
   height: 92px;
-  border: 2px solid rgba(242,229,204,0.30);
+  border: 2px solid rgba(242,229,204,0.45);
   border-radius: 10px;
-  background: rgba(0,0,0,0.45);
+  /* плотнее, чем раньше: клавиша должна читаться и на белом кадре */
+  background: rgba(10,7,4,0.62);
   color: #F2E5CC;
   line-height: 0;
   -webkit-transition: background-color 140ms linear, color 140ms linear, border-color 140ms linear;
@@ -593,6 +595,113 @@ img { -webkit-user-drag: none; border: 0; }
 #ctl-home { left: 88px; }
 #ctl-play { left: 914px; }
 #ctl-list { left: 1740px; }
+
+/* ---------- timewarp strip: buffered live window (pause only) ----------
+   Появляется только на паузе живого MSE: полоса буфера, −10/+10 и
+   возврат к эфиру. Печатная плашка в языке «НОЧНОЙ ПЕЧАТИ»: peat,
+   cream hairline, sprout focus, tally только для состояния «в эфире». */
+.twbar {
+  position: absolute;
+  left: 248px;
+  bottom: 168px;
+  width: 1424px;
+  height: 104px;
+  background: #171009;
+  border-top: 2px solid #F2E5CC;
+  box-shadow: 10px 10px 0 rgba(0,0,0,0.45);
+  z-index: 19;
+  display: block;
+}
+.twbar[hidden] { display: none; }
+
+.tw-btn {
+  position: absolute;
+  top: 20px;
+  width: 96px;
+  height: 64px;
+  border: 2px solid rgba(242,229,204,0.45);
+  border-radius: 4px;
+  background: rgba(0,0,0,0.35);
+  color: #F2E5CC;
+  font-family: "Potato Display", "LG Smart UI", "Roboto", Arial, sans-serif;
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  line-height: 0;
+  -webkit-transition: background-color 140ms linear, color 140ms linear, border-color 140ms linear;
+  transition: background-color 140ms linear, color 140ms linear, border-color 140ms linear;
+}
+#tw-back { left: 16px; }
+#tw-fwd { left: 1184px; }
+#tw-live { left: 1296px; width: 112px; font-size: 24px; }
+
+.tw-live.is-live {
+  background: #FFB454;
+  border-color: #FFB454;
+  color: #171009;
+}
+
+.tw-seek {
+  position: absolute;
+  left: 128px;
+  top: 20px;
+  width: 1032px;
+  height: 64px;
+  border: 2px solid rgba(242,229,204,0.28);
+  border-radius: 4px;
+  background: rgba(0,0,0,0.35);
+  color: #F2E5CC;
+  text-align: left;
+  line-height: 0;
+}
+.tw-track {
+  position: absolute;
+  left: 24px;
+  top: 27px;
+  width: 700px;
+  height: 8px;
+  background: rgba(242,229,204,0.18);
+}
+.tw-fill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 8px;
+  background: #C89BF0;
+}
+.tw-knob {
+  position: absolute;
+  top: -6px;
+  left: 0;
+  width: 4px;
+  height: 20px;
+  margin-left: -2px;
+  background: #F2E5CC;
+}
+.tw-readout {
+  position: absolute;
+  right: 24px;
+  top: 0;
+  height: 60px;
+  line-height: 60px;
+  font-family: "Potato Display", "LG Smart UI", "Roboto", Arial, sans-serif;
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #9C876D;
+  white-space: nowrap;
+}
+
+.tw-btn.is-focused,
+.tw-seek.is-focused {
+  background: #C89BF0;
+  border-color: #C89BF0;
+  color: #171009;
+}
+.tw-seek.is-focused .tw-fill { background: #171009; }
+.tw-seek.is-focused .tw-knob { background: #171009; }
+.tw-seek.is-focused .tw-readout { color: rgba(23,16,9,0.70); }
 
 /* ============================================================
    TV-3  QUALITY TRAY  (+ settings tray, same paper language)
@@ -685,7 +794,7 @@ img { -webkit-user-drag: none; border: 0; }
   height: 82px;
   line-height: 82px;
   font-family: "Potato Display", "LG Smart UI", "Roboto", Arial, sans-serif;
-  font-size: 34px;
+  font-size: 36px;
   font-weight: 700;
   letter-spacing: 0.02em;
   color: #F2E5CC;
@@ -693,13 +802,44 @@ img { -webkit-user-drag: none; border: 0; }
 .q-pill.no-check .q-label { left: 38px; }
 #settings-tray .q-label { left: 20px; }
 
+/* quality pill: two rows — the number and the stream facts
+   («1080p» / «H.264 3,2 Мбит/с · AAC»). Техническая строка — 28 px:
+   на 10 футах это нижняя граница читаемости (SOTA, тема 7). Ряд
+   качества шире остальных лотков, чтобы строка не обрезалась.
+   Неизвестное не выдумывается: нет кодека — прочерк, нет битрейта —
+   печатается только кодек (у muxed TS отдельного аудио-битрейта нет). */
+#quality-tray .tray-inner { width: 664px; }
+#quality-tray .q-pill { width: 636px; height: 132px; }
+#quality-tray .q-label {
+  top: 14px;
+  height: 46px;
+  line-height: 46px;
+  font-size: 34px;
+}
+.q-meta {
+  position: absolute;
+  left: 76px;
+  top: 66px;
+  height: 40px;
+  line-height: 40px;
+  font-size: 28px;
+  font-weight: 400;
+  letter-spacing: 0.01em;
+  color: #9C876D;
+  white-space: nowrap;
+}
+#quality-tray .q-pill.no-check .q-label,
+#quality-tray .q-pill.no-check .q-meta { left: 38px; }
+.q-pill.is-focused .q-meta { color: rgba(23,16,9,0.70); }
+.q-pill.is-off .q-meta { opacity: 0.45; }
+
 .q-value {
   position: absolute;
   right: 22px;
   top: 0;
   height: 82px;
   line-height: 82px;
-  font-size: 26px;
+  font-size: 28px;
   font-weight: 400;
   letter-spacing: 0.02em;
   color: #9C876D;
@@ -710,7 +850,7 @@ img { -webkit-user-drag: none; border: 0; }
 
 /* качество, которого у канала нет (резолвер уведёт на другой поток) */
 .q-pill.is-off .q-label,
-.q-pill.is-off .q-value { opacity: 0.38; }
+.q-pill.is-off .q-value { opacity: 0.45; }
 
 /* ============================================================
    TV-1  CHANNEL PANEL
@@ -762,8 +902,9 @@ img { -webkit-user-drag: none; border: 0; }
 .card + .card { margin-left: 56px; }
 .card.is-focused {
   border-color: #C89BF0;
-  /* the stamped edge */
-  box-shadow: 8px 8px 0 rgba(242,229,204,0.92);
+  /* the stamped edge: плотнее, чем у бумажных лотков, но не спорит
+     с логотипом канала */
+  box-shadow: 6px 6px 0 rgba(242,229,204,0.78);
 }
 
 .card-in {
@@ -821,7 +962,7 @@ img { -webkit-user-drag: none; border: 0; }
   line-height: 60px;
   text-align: center;
   background: #171009;
-  border-top: 2px dashed rgba(242,229,204,0.28);
+  border-top: 2px dashed rgba(242,229,204,0.38);
   font-family: "Potato Display", "LG Smart UI", "Roboto", Arial, sans-serif;
   font-size: 38px;
   font-weight: 700;
@@ -913,7 +1054,7 @@ html.no-anim .spinner svg {
   font-size: 40px;
   line-height: 72px;
   text-align: center;
-  color: #9C876D;
+  color: #C3B199;
 }
 .star-btn.is-on { color: #C89BF0; }
 .star-btn.is-focused { color: #171009; }
@@ -1018,7 +1159,7 @@ html.no-anim .spinner svg {
 .search-results {
   position: absolute;
   left: 120px;
-  top: 300px;
+  top: 280px;
   width: 1680px;
   height: 672px;
   overflow: hidden;
@@ -1054,7 +1195,7 @@ html.no-anim .spinner svg {
 }
 .search-group {
   margin-left: 22px;
-  font-size: 24px;
+  font-size: 26px;
   color: #9C876D;
 }
 .search-item.is-focused .search-group { color: rgba(23,16,9,0.70); }
@@ -1066,7 +1207,7 @@ html.no-anim .spinner svg {
   top: 0;
   max-width: 460px;
   line-height: 84px;
-  font-size: 24px;
+  font-size: 26px;
   color: #9C876D;
   white-space: nowrap;
   overflow: hidden;
@@ -1087,3 +1228,137 @@ html.no-anim .spinner svg {
   display: none;
 }
 .search-empty.is-on { display: block; }
+
+/* ============================================================
+   OLED care (js/oled.js)
+   ------------------------------------------------------------
+   #oled-shift — единый слой, в который oled.js переносит всех
+   детей сцены. Раз в 2 минуты он переезжает на 2 px по циклу из
+   8 позиций: интерфейс и видео двигаются вместе, статичные
+   логотипы не выжигают одну точку. Переход медленный (2.5 s),
+   поэтому с дивана это читается как незаметный дрейф.
+
+   #oled-dim — затемнение статичных экранов (меню, гид, поиск,
+   пауза): 28% через 90 s, 55% через 5 минут и полностью чёрный
+   экран через 20 минут. Любая клавиша возвращает яркость.
+   Во время живого видео затемнение не включается.
+   ============================================================ */
+.oled-shift {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1920px;
+  height: 1080px;
+  -webkit-transform: translate3d(0, 0, 0);
+  transform: translate3d(0, 0, 0);
+  -webkit-transition: -webkit-transform 2500ms linear;
+  transition: transform 2500ms linear;
+}
+
+.oled-dim {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1920px;
+  height: 1080px;
+  background: #000000;
+  z-index: 45;
+  opacity: 0;
+  pointer-events: none;
+  /* длительность берётся из целевого правила: затемнение медленное
+     (правила ниже), пробуждение быстрое — эти 350ms */
+  -webkit-transition: opacity 350ms linear;
+  transition: opacity 350ms linear;
+}
+.oled-dim.is-dim,
+.oled-dim.is-deep {
+  -webkit-transition-duration: 1200ms;
+  transition-duration: 1200ms;
+}
+.oled-dim.is-dim { opacity: 0.28; }
+.oled-dim.is-deep { opacity: 0.55; }
+.oled-dim.is-off {
+  opacity: 1;
+  -webkit-transition-duration: 500ms;
+  transition-duration: 500ms;
+}
+
+/* единственная надпись на выключенном экране — очень тихая */
+.oled-hint {
+  position: absolute;
+  left: 0;
+  bottom: 120px;
+  width: 1920px;
+  text-align: center;
+  font-family: "Potato Display", "LG Smart UI", "Roboto", Arial, sans-serif;
+  font-size: 26px;
+  letter-spacing: 0.06em;
+  color: rgba(156,135,109,0.55);
+  opacity: 0;
+  -webkit-transition: opacity 500ms linear;
+  transition: opacity 500ms linear;
+}
+.oled-dim.is-off .oled-hint { opacity: 1; }
+
+/* ============================================================
+   INTEGRATION LAYER (index.html / js/app.js)
+   Только то, чего нет в css самих модулей: модальность редактора
+   темы, эмодзи-глиф брендинга и CJK-фолбэк для zh.
+   ============================================================ */
+
+/* Редактор акцента — модальная накладка поверх любого экрана.
+   css/theme.css рисует корпус; видимостью управляет app.js (is-on). */
+#theme-editor {
+  z-index: 60;
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+  -webkit-transition: opacity 140ms linear, visibility 0s linear 140ms;
+  transition: opacity 140ms linear, visibility 0s linear 140ms;
+}
+#theme-editor.is-on {
+  visibility: visible;
+  opacity: 1;
+  pointer-events: auto;
+  -webkit-transition-delay: 0s, 0s;
+  transition-delay: 0s, 0s;
+}
+.theme-editor-note {
+  float: right;
+  font-family: "Potato Display", "LG Smart UI", Arial, sans-serif;
+  font-size: 24px;
+  line-height: 56px;
+  letter-spacing: 0.03em;
+  color: #9C876D;
+}
+
+/* Своя эмодзи-иконка канала (js/branding.js): заменяет текстовую
+   подпись, но .card-txt остаётся в DOM для доступности и тестов. */
+.card.has-glyph .card-txt { visibility: hidden; }
+.card-glyph {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 300px;
+  height: 300px;
+  line-height: 300px;
+  text-align: center;
+  font-size: 132px;
+  color: #F2E5CC;
+  pointer-events: none;
+}
+
+/* webOS 3.0 не содержит CJK-глифов в LG Smart UI: для zh подключаем
+   системный Noto (он есть на прошивке) и разрешаем перенос строк. */
+html[lang="zh"] .card-txt,
+html[lang="zh"] .hdr-name,
+html[lang="zh"] .banner-name,
+html[lang="zh"] .q-label,
+html[lang="zh"] .q-value,
+html[lang="zh"] .panel-title,
+html[lang="zh"] .search-name,
+html[lang="zh"] .search-group,
+html[lang="zh"] .panel-hint {
+  font-family: "LG Smart UI", "Noto Sans CJK SC", "Noto Sans SC",
+    "Source Han Sans SC", "Microsoft YaHei", sans-serif;
+}

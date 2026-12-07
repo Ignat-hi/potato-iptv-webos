@@ -36,7 +36,8 @@ This port is a modified work, not a verbatim copy.
   or the per-call `now` argument), injectable limits/cap.
 - One versioned storage key `orbit.deadlist.v1`:
   `{"v":1,"playlists":{...},"warned":{...}}`; corrupt/foreign data is
-  discarded silently.
+  discarded silently. Maps use a null prototype, so keys such as `__proto__`
+  are ordinary data.
 - Provider-outage counters are kept per instance/session like the source;
   only the warning timestamp is persisted with the marks.
 - Public API: `create`, `noteFail`, `noteSuccess`, `isDead`, `playlistHealth`,
@@ -46,7 +47,8 @@ This port is a modified work, not a verbatim copy.
 
 ## Tests
 
-- `node tests/deadlist.test.js ./js/deadlist.js` — 160 checks, PASS.
-- `node tests/deadlist.test.js ./js/deadlist.js --self-test` — 29 sabotage
+- `node tests/deadlist.test.js ./js/deadlist.js` — 167 checks, PASS.
+- `node tests/deadlist.test.js ./js/deadlist.js --self-test` — 31 sabotage
   mutations, each must fail at least one check, PASS.
 - `node js/deadlist.js --self-test` — same suite and sabotage pass, PASS.
+- `npx es-check es5 js/deadlist.js` — ES5 parse, PASS.

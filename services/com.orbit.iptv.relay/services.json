@@ -1,0 +1,10 @@
+{
+  "id": "com.orbit.iptv.relay",
+  "description": "Orbit IPTV HTTP fetch and loopback relay service",
+  "services": [
+    {
+      "name": "com.orbit.iptv.relay",
+      "description": "Fetches upstream HTTP without browser CORS and relays HLS on 127.0.0.1"
+    }
+  ]
+}

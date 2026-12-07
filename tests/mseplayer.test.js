@@ -10,11 +10,15 @@
  *
  * Покрыто: engine-gate (handles), supported() по MediaSource,
  * ленивая single-flight загрузка vendor-скрипта, ошибка/таймаут
- * загрузки и повтор, конфиг hls.js, attachMedia/loadSource,
+ * загрузки и повтор, конфиг hls.js (120 c / 80 МБ и откат к
+ * 40 c / 40 МБ при mediaError), attachMedia/loadSource,
  * MANIFEST_PARSED -> play, seek только для VOD, fatal vs non-fatal,
  * восстановление сети (2 попытки, backoff) и медиа (1 попытка),
- * video.error, destroy/stop с полным teardown без утечек,
- * качественная карта НТВ из channels.js + playlist.js, ES5-синтаксис.
+ * video.error, pause/resume/isPaused, seekTo с зажимом в буфер,
+ * goLive, buffer/canTimewarp, prefetch (LEVEL_UPDATED, fLoader,
+ * кэш-hit, промах в штатный загрузчик, abort), destroy/stop с
+ * полным teardown без утечек, качественная карта НТВ из
+ * channels.js + playlist.js, ES5-синтаксис.
  *
  * ES5 (проверяется на node; сам модуль — strict ES5 для webOS 3.0).
  */
@@ -80,12 +84,23 @@ function contains(label, haystack, needle) {
    Поддельные hls.js, video, document, таймеры
    --------------------------------------------------------------- */
 
+function makeBuffered(ranges) {
+  var list = ranges || [];
+  return {
+    length: list.length,
+    start: function (index) { return list[index][0]; },
+    end: function (index) { return list[index][1]; }
+  };
+}
+
 function makeVideo(log) {
   var listeners = {};
-  return {
+  var video = {
     duration: Infinity,
     currentTime: 0,
+    paused: true,
     muted: false,
+    buffered: makeBuffered([]),
     addEventListener: function (type, fn) {
       log.videoAdded++;
       if (!listeners[type]) { listeners[type] = []; }
@@ -104,6 +119,7 @@ function makeVideo(log) {
     },
     play: function () {
       log.playCalls++;
+      video.paused = false;
       return {
         then: function (onOk, onErr) {
           log.playThenCalls++;
@@ -111,15 +127,42 @@ function makeVideo(log) {
         }
       };
     },
+    pause: function () {
+      log.pauseCalls++;
+      video.paused = true;
+    },
+    setBuffered: function (ranges) {
+      video.buffered = makeBuffered(ranges);
+    },
     emit: function (type, event) {
       var list = (listeners[type] || []).slice();
       var i;
       for (i = 0; i < list.length; i++) { list[i](event || { type: type }); }
     }
   };
+  return video;
 }
 
 function makeHlsClass(log) {
+  function FakeDefaultLoader(config) {
+    this.hlsConfig = config;
+    this.context = null;
+    this.callbacks = null;
+    this.aborted = false;
+    this.destroyed = false;
+    this.loads = [];
+    if (!log.defaultLoaders) { log.defaultLoaders = []; }
+    log.defaultLoaders.push(this);
+  }
+  FakeDefaultLoader.prototype.load = function (context, config, callbacks) {
+    this.context = context;
+    this.config = config;
+    this.callbacks = callbacks;
+    this.loads.push({ context: context, config: config });
+  };
+  FakeDefaultLoader.prototype.abort = function () { this.aborted = true; };
+  FakeDefaultLoader.prototype.destroy = function () { this.destroyed = true; };
+
   function FakeHls(config) {
     this.config = config;
     this.index = log.instances.length;
@@ -134,8 +177,10 @@ function makeHlsClass(log) {
   FakeHls.Events = {
     ERROR: 'hlsError',
     MANIFEST_PARSED: 'hlsManifestParsed',
-    MEDIA_ATTACHED: 'hlsMediaAttached'
+    MEDIA_ATTACHED: 'hlsMediaAttached',
+    LEVEL_UPDATED: 'hlsLevelUpdated'
   };
+  FakeHls.DefaultConfig = { loader: FakeDefaultLoader };
   FakeHls.isSupported = function () { return true; };
   FakeHls.prototype.on = function (name, fn) {
     if (!this.handlers[name]) { this.handlers[name] = []; }
@@ -177,6 +222,7 @@ function makeEnv(source, options) {
     videoRemoved: 0,
     playCalls: 0,
     playThenCalls: 0,
+    pauseCalls: 0,
     playErrorHandler: null,
     destroyed: 0
   };
@@ -261,6 +307,78 @@ function fireScript(log, index, ok) {
   return true;
 }
 
+function scriptIndexBySrc(log, needle) {
+  var i;
+  for (i = 0; i < log.scripts.length; i++) {
+    if (String(log.scripts[i].src).indexOf(needle) >= 0) { return i; }
+  }
+  return -1;
+}
+
+function fireScriptBySrc(log, needle, ok) {
+  var index = scriptIndexBySrc(log, needle);
+  if (index < 0) { return false; }
+  return fireScript(log, index, ok);
+}
+
+function countScripts(log, needle) {
+  var total = 0;
+  var i;
+  for (i = 0; i < log.scripts.length; i++) {
+    if (String(log.scripts[i].src).indexOf(needle) >= 0) { total++; }
+  }
+  return total;
+}
+
+function makeFakePrefetch(options) {
+  var opts = options || {};
+  var state = {
+    added: [],
+    taken: [],
+    cleared: 0,
+    created: 0,
+    holds: 0,
+    releases: 0,
+    failTake: !!opts.failTake,
+    buffers: opts.buffers || {}
+  };
+  var controller = {
+    add: function (urls) {
+      state.added = state.added.concat(urls);
+      return urls.length;
+    },
+    take: function (url) {
+      state.taken.push(url);
+      if (state.failTake) { throw new Error('take упал'); }
+      var buffer = state.buffers[url];
+      return buffer || null;
+    },
+    stats: function () {
+      return { queued: 0, active: 0, done: 0, bytes: 0 };
+    },
+    clear: function () {
+      state.cleared++;
+    },
+    hold: function () {
+      state.holds++;
+    },
+    release: function () {
+      state.releases++;
+    }
+  };
+  return {
+    state: state,
+    controller: controller,
+    factory: {
+      create: function (options) {
+        state.created++;
+        state.options = options || {};
+        return controller;
+      }
+    }
+  };
+}
+
 function hookLog() {
   var calls = { fatal: [], nonFatal: [], recover: [], playRejected: [] };
   return {
@@ -284,6 +402,7 @@ function testModuleShape(source) {
   truthy('OrbitMsePlayer загружен', api && typeof api === 'object');
   same('версия hls.js', api.version, '0.14.17');
   same('путь к vendor-скрипту', api.vendorUrl, 'js/vendor/hls.min.js');
+  same('путь к prefetch-скрипту', api.prefetchUrl, 'js/prefetch.js');
   contains('codec — H.264/AAC', api.codec, 'avc1.42E01E');
   same('create — функция', typeof api.create, 'function');
   same('handles — функция', typeof api.handles, 'function');
@@ -336,24 +455,26 @@ function testLazySingleFlight(source) {
 
   c1.play('https://cdn.ntv.ru/a.m3u8');
   c2.play('https://cdn.ntv.ru/b.m3u8');
-  same('на две штуки — один <script>', env.log.scripts.length, 1);
+  same('vendor-скрипт один', countScripts(env.log, 'hls.min.js'), 1);
+  same('prefetch-скрипт один', countScripts(env.log, 'prefetch.js'), 1);
   same('src vendor-скрипта', env.log.scripts[0].src, 'js/vendor/hls.min.js');
   same('script.async', env.log.scripts[0].async, true);
   same('до загрузки hls нет', env.log.instances.length, 0);
 
   env.win.Hls = FakeHls;
-  fireScript(env.log, 0, true);
+  truthy('vendor onload сработал', fireScriptBySrc(env.log, 'hls.min.js', true));
   same('после onload — два инстанса', fakeLog.instances.length, 2);
   same('первый получил свой URL', fakeLog.instances[0].url, 'https://cdn.ntv.ru/a.m3u8');
   same('второй получил свой URL', fakeLog.instances[1].url, 'https://cdn.ntv.ru/b.m3u8');
   same('attachMedia первому', fakeLog.instances[0].video, env.video);
   same('attachMedia второму', fakeLog.instances[1].video, video2);
-  same('повторной загрузки скрипта нет', env.log.scripts.length, 1);
+  same('повторной загрузки vendor нет', countScripts(env.log, 'hls.min.js'), 1);
+  same('повторной загрузки prefetch нет', countScripts(env.log, 'prefetch.js'), 1);
   same('fatal не звался', one.calls.fatal.length + two.calls.fatal.length, 0);
 
   var c3 = env.api.create(makeVideo(env.log), hookLog().hooks);
   c3.play('https://cdn.ntv.ru/c.m3u8');
-  same('с готовым Hls скрипт не грузится', env.log.scripts.length, 1);
+  same('с готовым Hls vendor не грузится', countScripts(env.log, 'hls.min.js'), 1);
   same('третий инстанс сразу', fakeLog.instances.length, 3);
 }
 
@@ -362,19 +483,19 @@ function testVendorErrorAndRetry(source) {
   var log = hookLog();
   var c = env.api.create(env.video, log.hooks);
   c.play('https://cdn.ntv.ru/x.m3u8');
-  same('скрипт добавлен', env.log.scripts.length, 1);
-  fireScript(env.log, 0, false);
+  same('скрипт добавлен', countScripts(env.log, 'hls.min.js'), 1);
+  truthy('vendor onerror сработал', fireScriptBySrc(env.log, 'hls.min.js', false));
   same('onFatal после ошибки скрипта', log.calls.fatal.length, 1);
   same('тип fatal — engine', log.calls.fatal[0].type, 'engine');
   contains('сообщение называет файл', log.calls.fatal[0].message, 'hls.min.js');
-  same('битый script убран из DOM', env.log.scripts.length, 0);
+  same('битый script убран из DOM', countScripts(env.log, 'hls.min.js'), 0);
   same('очередь загрузки сброшена', pendingTimers(env.log), 0);
 
   c.play('https://cdn.ntv.ru/x.m3u8');
-  same('повторная попытка снова грузит скрипт', env.log.scripts.length, 1);
+  same('повторная попытка снова грузит скрипт', countScripts(env.log, 'hls.min.js'), 1);
   var fakeLog = { instances: [], destroyed: 0 };
   env.win.Hls = makeHlsClass(fakeLog);
-  fireScript(env.log, 0, true);
+  truthy('повторный vendor onload', fireScriptBySrc(env.log, 'hls.min.js', true));
   same('после успешного повтора hls создан', fakeLog.instances.length, 1);
 }
 
@@ -388,7 +509,7 @@ function testVendorTimeout(source) {
   same('таймаут -> onFatal', log.calls.fatal.length, 1);
   same('тип fatal — engine', log.calls.fatal[0].type, 'engine');
   contains('сообщение про таймаут', log.calls.fatal[0].message, 'таймаут');
-  same('script убран после таймаута', env.log.scripts.length, 0);
+  same('script убран после таймаута', countScripts(env.log, 'hls.min.js'), 0);
 }
 
 function testConfigAndAttach(source) {
@@ -400,10 +521,13 @@ function testConfigAndAttach(source) {
   c.play('https://cdn.ntv.ru/ntv0_hd/tracks-v2a1/mono.m3u8', { startTime: 12 });
 
   same('инстанс один', fakeLog.instances.length, 1);
-  same('конфиг — проверенный на ТВ', fakeLog.instances[0].config, {
+  same('конфиг — 120 c / 80 МБ', fakeLog.instances[0].config, {
     enableWorker: false,
     debug: false,
-    manifestLoadingRetryDelay: 1000
+    manifestLoadingRetryDelay: 1000,
+    maxMaxBufferLength: 120,
+    maxBufferSize: 80000000,
+    liveBackBufferLength: 120
   });
   same('attachMedia получил video', fakeLog.instances[0].video, env.video);
   same('loadSource получил URL', fakeLog.instances[0].url,
@@ -512,11 +636,26 @@ function testVideoError(source) {
   var log = hookLog();
   var c = env.api.create(env.video, log.hooks);
   c.play('https://cdn.ntv.ru/v.m3u8');
+  same('потолок буфера — 120 c', fakeLog.instances[0].config.maxMaxBufferLength, 120);
+  same('потолок буфера — 80 МБ', fakeLog.instances[0].config.maxBufferSize, 80000000);
   same('слушатель error на video', env.video.listenerCount('error'), 1);
+
+  var attempt;
+  for (attempt = 1; attempt <= 8; attempt++) {
+    env.video.emit('error');
+    same('video.error #' + attempt + ' -> onRecover', log.calls.recover.length, attempt);
+    same('fatal ещё нет после #' + attempt, log.calls.fatal.length, 0);
+    truthy('таймер перезапуска 500 мс после #' + attempt, fireTimer(env.log, 500));
+  }
+  same('recover kind video', log.calls.recover[0].kind, 'video');
+  same('девять инстансов за восемь перезапусков', fakeLog.instances.length, 9);
+  same('URL сохранён', fakeLog.instances[8].url, 'https://cdn.ntv.ru/v.m3u8');
+  same('слушатель снова навешен', env.video.listenerCount('error'), 1);
+
   env.video.emit('error');
-  same('video.error -> onFatal', log.calls.fatal.length, 1);
+  same('девятый video.error -> onFatal', log.calls.fatal.length, 1);
   same('тип videoError', log.calls.fatal[0].type, 'videoError');
-  same('инстанс уничтожен', fakeLog.instances[0].destroyed, true);
+  same('инстанс уничтожен', fakeLog.instances[8].destroyed, true);
   same('слушатель снят', env.video.listenerCount('error'), 0);
   same('active() false', c.active(), false);
 }
@@ -572,7 +711,7 @@ function testVendorLoadAfterDestroy(source) {
   var log = hookLog();
   var c = env.api.create(env.video, log.hooks);
   c.play('https://cdn.ntv.ru/late.m3u8');
-  same('скрипт грузится', env.log.scripts.length, 1);
+  same('скрипт грузится', countScripts(env.log, 'hls.min.js'), 1);
   c.destroy();
   var fakeLog = { instances: [], destroyed: 0 };
   env.win.Hls = makeHlsClass(fakeLog);
@@ -676,6 +815,457 @@ function testQualityMap() {
   }
 }
 
+function testPauseResume(source) {
+  var fakeLog = { instances: [], destroyed: 0 };
+  var env = makeEnv(source, { hls: makeHlsClass(fakeLog) });
+  var c = env.api.create(env.video, hookLog().hooks);
+  c.play('https://cdn.ntv.ru/p.m3u8');
+
+  env.video.paused = false;
+  same('isPaused до паузы', c.isPaused(), false);
+  same('pause -> true', c.pause(), true);
+  same('pause выставил video.paused', env.video.paused, true);
+  same('isPaused после pause', c.isPaused(), true);
+  same('pause вызвал video.pause', env.log.pauseCalls, 1);
+
+  var before = env.log.playCalls;
+  same('resume -> true', c.resume(), true);
+  same('resume вызвал play', env.log.playCalls, before + 1);
+  same('isPaused после resume', c.isPaused(), false);
+
+  var noVideo = env.api.create(null, hookLog().hooks);
+  same('isPaused без video -> true', noVideo.isPaused(), true);
+  same('pause без video -> false', noVideo.pause(), false);
+  same('resume без video -> false', noVideo.resume(), false);
+  same('seekTo без video -> false', noVideo.seekTo(1), false);
+  same('buffer без video -> null', noVideo.buffer(), null);
+  same('canTimewarp без video -> false', noVideo.canTimewarp(), false);
+}
+
+function testTimewarpApi(source) {
+  var fakeLog = { instances: [], destroyed: 0 };
+  var env = makeEnv(source, { hls: makeHlsClass(fakeLog) });
+  var c = env.api.create(env.video, hookLog().hooks);
+  c.play('https://cdn.ntv.ru/live.m3u8');
+
+  same('buffer без диапазонов -> null', c.buffer(), null);
+  same('canTimewarp без буфера -> false', c.canTimewarp(), false);
+
+  env.video.setBuffered([[0, 30]]);
+  env.video.currentTime = 10;
+  same('buffer: диапазон и метрики', c.buffer(),
+    { start: 0, end: 30, current: 10, ahead: 20, span: 30 });
+  same('canTimewarp: 30 c -> true', c.canTimewarp(), true);
+
+  env.video.setBuffered([[100, 105]]);
+  same('canTimewarp: 5 c -> false', c.canTimewarp(), false);
+  env.video.setBuffered([[0, 10]]);
+  same('canTimewarp: ровно 10 c -> true', c.canTimewarp(), true);
+
+  env.video.setBuffered([[0, 30], [40, 60]]);
+  env.video.currentTime = 10;
+  same('seek в буфер -> true', c.seekTo(15), true);
+  same('currentTime после seek', env.video.currentTime, 15);
+  same('seek до начала -> true', c.seekTo(-5), true);
+  same('currentTime зажат к start', env.video.currentTime, 0);
+  same('seek в дыру -> true', c.seekTo(35), true);
+  same('currentTime зажат к концу предыдущего', env.video.currentTime, 30);
+  same('seek за конец -> true', c.seekTo(1000), true);
+  same('currentTime зажат к последнему end', env.video.currentTime, 60);
+  same('seek NaN -> false', c.seekTo(NaN), false);
+  same('seek без числа -> false', c.seekTo('нет'), false);
+
+  env.video.currentTime = 100;
+  var outside = c.buffer();
+  same('buffer вне диапазона: ближайший start', outside.start, 40);
+  same('buffer вне диапазона: span', outside.span, 20);
+  same('buffer вне диапазона: ahead 0', outside.ahead, 0);
+
+  same('goLive -> true', c.goLive(), true);
+  same('goLive у края буфера', env.video.currentTime, 59.5);
+
+  env.video.setBuffered([]);
+  same('seek без буфера -> false', c.seekTo(5), false);
+  same('goLive без буфера -> false', c.goLive(), false);
+}
+
+function testDegrade(source) {
+  var fakeLog = { instances: [], destroyed: 0 };
+  var env = makeEnv(source, { hls: makeHlsClass(fakeLog) });
+  var pref = makeFakePrefetch({});
+  env.win.OrbitPrefetch = pref.factory;
+  var log = hookLog();
+  var c = env.api.create(env.video, log.hooks);
+  c.play('https://cdn.ntv.ru/m.m3u8');
+
+  var inst = fakeLog.instances[0];
+  same('стартовый потолок 120 c', inst.config.maxMaxBufferLength, 120);
+  same('стартовый потолок 80 МБ', inst.config.maxBufferSize, 80000000);
+  same('fLoader поставлен при prefetch', typeof inst.config.fLoader, 'function');
+  same('prefetch создан с 4 соединениями', pref.state.options.maxParallel, 4);
+  same('prefetch создан с байтовым кэшем', pref.state.options.cacheBytes, 24000000);
+
+  same('стартовый back-buffer 120 c', inst.config.liveBackBufferLength, 120);
+  inst.emit('hlsError', { fatal: false, type: 'mediaError', details: 'bufferAppendError' });
+  same('после mediaError потолок 40 c', inst.config.maxMaxBufferLength, 40);
+  same('после mediaError потолок 40 МБ', inst.config.maxBufferSize, 40000000);
+  same('после mediaError back-buffer 40 c', inst.config.liveBackBufferLength, 40);
+  same('fLoader снят после деградации', inst.config.fLoader, null);
+  same('pLoader снят после деградации', inst.config.pLoader, null);
+  same('prefetch очищен', pref.state.cleared, 1);
+  same('non-fatal всё ещё onNonFatal', log.calls.nonFatal.length, 1);
+
+  c.play('https://cdn.ntv.ru/m2.m3u8');
+  same('новый инстанс: 40 c', fakeLog.instances[1].config.maxMaxBufferLength, 40);
+  same('новый инстанс: 40 МБ', fakeLog.instances[1].config.maxBufferSize, 40000000);
+  same('новый инстанс: back-buffer 40 c', fakeLog.instances[1].config.liveBackBufferLength, 40);
+  same('после деградации fLoader нет', typeof fakeLog.instances[1].config.fLoader, 'undefined');
+  same('второй mediaError не чистит prefetch снова', pref.state.cleared, 1);
+
+  fakeLog.instances[1].emit('hlsError',
+    { fatal: true, type: 'mediaError', details: 'bufferAppendError' });
+  same('recoverMediaError после fatal', fakeLog.instances[1].recoveries, 1);
+  same('fatal ещё нет', log.calls.fatal.length, 0);
+
+  c.destroy();
+  c.play('https://cdn.ntv.ru/m3.m3u8');
+  same('destroy вернул потолок 120 c', fakeLog.instances[2].config.maxMaxBufferLength, 120);
+  same('destroy вернул потолок 80 МБ', fakeLog.instances[2].config.maxBufferSize, 80000000);
+  same('destroy вернул back-buffer 120 c',
+    fakeLog.instances[2].config.liveBackBufferLength, 120);
+  same('destroy вернул prefetch', typeof fakeLog.instances[2].config.fLoader, 'function');
+}
+
+function testPrefetchWiring(source) {
+  var fakeLog = { instances: [], destroyed: 0 };
+  var env = makeEnv(source, { hls: makeHlsClass(fakeLog) });
+  var seg1 = 'https://cdn.ntv.ru/seg1.ts';
+  var buffer = new ArrayBuffer(32);
+  var pref = makeFakePrefetch({ buffers: {} });
+  pref.state.buffers[seg1] = buffer;
+  env.win.OrbitPrefetch = pref.factory;
+
+  var c = env.api.create(env.video, hookLog().hooks);
+  c.play('https://cdn.ntv.ru/w.m3u8');
+  var inst = fakeLog.instances[0];
+  same('prefetch-скрипт не нужен', countScripts(env.log, 'prefetch.js'), 0);
+  same('fLoader — конструктор', typeof inst.config.fLoader, 'function');
+  same('pLoader — конструктор', typeof inst.config.pLoader, 'function');
+
+  inst.emit('hlsLevelUpdated', {
+    details: {
+      live: true,
+      fragments: [
+        { url: 'https://cdn.ntv.ru/seg0.ts', start: 10 },
+        { url: seg1, start: 12 }
+      ]
+    }
+  });
+  same('LEVEL_UPDATED кормит prefetch', pref.state.added,
+    ['https://cdn.ntv.ru/seg0.ts', seg1]);
+
+  var Loader = inst.config.fLoader;
+  var success = null;
+  var errors = 0;
+  var loader = new Loader(inst.config);
+  loader.load({ url: seg1, responseType: 'arraybuffer' }, {}, {
+    onSuccess: function (response, stats) { success = { response: response, stats: stats }; },
+    onError: function () { errors++; }
+  });
+  same('кэш-hit не синхронный', success, null);
+  truthy('таймер кэш-hit сработал', fireTimer(env.log, 0));
+  truthy('кэш-hit отдан hls.js', !!success);
+  same('ответ: URL', success.response.url, seg1);
+  same('ответ: байты', success.response.data.byteLength, 32);
+  same('stats.loaded', success.stats.loaded, 32);
+  same('stats.total', success.stats.total, 32);
+  same('onError не звался', errors, 0);
+  same('take спросил URL', pref.state.taken[0], seg1);
+
+  var abortedSuccess = 0;
+  var loader2 = new Loader(inst.config);
+  loader2.load({ url: seg1 }, {}, {
+    onSuccess: function () { abortedSuccess++; },
+    onError: function () {}
+  });
+  loader2.abort();
+  same('abort снял таймер', pendingTimers(env.log), 0);
+  same('abort не отдал данные', fireTimer(env.log, 0), false);
+  same('abort не позвал onSuccess', abortedSuccess, 0);
+
+  var missContext = { url: 'https://cdn.ntv.ru/miss.ts' };
+  var loader3 = new Loader(inst.config);
+  var missSuccess = 0;
+  loader3.load(missContext, { timeout: 5000 }, {
+    onSuccess: function () { missSuccess++; },
+    onError: function () {}
+  });
+  same('промах ушёл в штатный загрузчик', fakeLog.defaultLoaders.length, 1);
+  same('штатный загрузчик получил контекст',
+    fakeLog.defaultLoaders[0].context.url, missContext.url);
+  same('штатный загрузчик получил config',
+    fakeLog.defaultLoaders[0].config.timeout, 5000);
+  same('промах не позвал onSuccess', missSuccess, 0);
+  same('промах держит prefetch', pref.state.holds, 1);
+  fakeLog.defaultLoaders[0].callbacks.onSuccess(
+    { url: missContext.url, data: new ArrayBuffer(8) }, {}, missContext, null);
+  same('успех снял удержание', pref.state.releases, 1);
+  same('успех дошёл до hls.js', missSuccess, 1);
+  loader3.abort();
+  same('abort делегирован', fakeLog.defaultLoaders[0].aborted, true);
+  same('abort после успеха не снимает дважды', pref.state.releases, 1);
+
+  pref.state.failTake = true;
+  var loader4 = new Loader(inst.config);
+  var threw = false;
+  try {
+    loader4.load({ url: 'https://cdn.ntv.ru/boom.ts' }, {}, {
+      onSuccess: function () {},
+      onError: function () {}
+    });
+  } catch (loadError) {
+    threw = true;
+  }
+  pref.state.failTake = false;
+  same('исключение take не вылетает', threw, false);
+  same('исключение take -> штатный загрузчик', fakeLog.defaultLoaders.length, 2);
+
+  var clearedBefore = pref.state.cleared;
+  c.stop();
+  same('stop чистит prefetch', pref.state.cleared, clearedBefore + 1);
+}
+
+function testPrefetchAutoLoad(source) {
+  var fakeLog = { instances: [], destroyed: 0 };
+  var env = makeEnv(source, { hls: makeHlsClass(fakeLog) });
+  var pref = makeFakePrefetch({});
+  var log = hookLog();
+  var c = env.api.create(env.video, log.hooks);
+  c.play('https://cdn.ntv.ru/auto.m3u8');
+
+  same('prefetch-скрипт подключён лениво', countScripts(env.log, 'prefetch.js'), 1);
+  same('до onload fLoader нет', typeof fakeLog.instances[0].config.fLoader, 'undefined');
+
+  env.win.OrbitPrefetch = pref.factory;
+  truthy('prefetch onload сработал', fireScriptBySrc(env.log, 'prefetch.js', true));
+  same('prefetch создан после onload', pref.state.created, 1);
+  same('fLoader поставлен после onload',
+    typeof fakeLog.instances[0].config.fLoader, 'function');
+
+  fakeLog.instances[0].emit('hlsLevelUpdated', {
+    details: { live: true, fragments: [{ url: 'https://cdn.ntv.ru/late.ts' }] }
+  });
+  same('после onload LEVEL_UPDATED кормит prefetch',
+    pref.state.added, ['https://cdn.ntv.ru/late.ts']);
+
+  c.destroy();
+  same('destroy очистил prefetch', pref.state.cleared > 0, true);
+  same('destroy погасил инстанс', c.active(), false);
+}
+
+/* prefetch уступает hls.js: hold() на время запроса fLoader/pLoader,
+   release() на success/error/timeout/abort, ровно один раз. */
+function testPrefetchYield(source) {
+  var fakeLog = { instances: [], destroyed: 0 };
+  var env = makeEnv(source, { hls: makeHlsClass(fakeLog) });
+  var pref = makeFakePrefetch({});
+  env.win.OrbitPrefetch = pref.factory;
+
+  var c = env.api.create(env.video, hookLog().hooks);
+  c.play('https://cdn.ntv.ru/y.m3u8');
+  var inst = fakeLog.instances[0];
+  same('pLoader поставлен в конфиг', typeof inst.config.pLoader, 'function');
+
+  var Loader = inst.config.fLoader;
+  var success = 0;
+  var loader = new Loader(inst.config);
+  loader.load({ url: 'https://cdn.ntv.ru/y1.ts' }, {}, {
+    onSuccess: function () { success++; },
+    onError: function () {}
+  });
+  same('промах держит prefetch', pref.state.holds, 1);
+  same('промах ушёл в штатный загрузчик', fakeLog.defaultLoaders.length, 1);
+  fakeLog.defaultLoaders[0].callbacks.onSuccess(
+    { url: 'y1', data: new ArrayBuffer(4) }, {}, {}, null);
+  same('успех снял удержание', pref.state.releases, 1);
+  same('успех дошёл до hls.js', success, 1);
+  loader.abort();
+  same('abort после успеха не снимает дважды', pref.state.releases, 1);
+
+  var loader2 = new Loader(inst.config);
+  loader2.load({ url: 'https://cdn.ntv.ru/y2.ts' }, {}, {
+    onSuccess: function () {},
+    onError: function () {}
+  });
+  same('второй промах снова держит', pref.state.holds, 2);
+  fakeLog.defaultLoaders[1].callbacks.onError({ code: 0, text: 'net' }, {}, null);
+  same('onError снял удержание', pref.state.releases, 2);
+
+  var loader3 = new Loader(inst.config);
+  loader3.load({ url: 'https://cdn.ntv.ru/y3.ts' }, {}, {
+    onSuccess: function () {},
+    onError: function () {},
+    onTimeout: function () {}
+  });
+  same('третий промах держит', pref.state.holds, 3);
+  fakeLog.defaultLoaders[2].callbacks.onTimeout({}, {}, null);
+  same('onTimeout снял удержание', pref.state.releases, 3);
+
+  var loader4 = new Loader(inst.config);
+  loader4.load({ url: 'https://cdn.ntv.ru/y4.ts' }, {}, {
+    onSuccess: function () {},
+    onError: function () {}
+  });
+  same('четвёртый промах держит', pref.state.holds, 4);
+  loader4.abort();
+  same('abort снял удержание', pref.state.releases, 4);
+
+  var Playlist = inst.config.pLoader;
+  var plSuccess = 0;
+  var pl = new Playlist(inst.config);
+  pl.load({ url: 'https://cdn.ntv.ru/y.m3u8' }, { timeout: 1000 }, {
+    onSuccess: function () { plSuccess++; },
+    onError: function () {}
+  });
+  same('pLoader держит prefetch', pref.state.holds, 5);
+  var playlistLoader = fakeLog.defaultLoaders[fakeLog.defaultLoaders.length - 1];
+  same('pLoader делегировал', playlistLoader.context.url,
+    'https://cdn.ntv.ru/y.m3u8');
+  playlistLoader.callbacks.onSuccess({ url: 'y.m3u8', data: '#EXTM3U' }, {}, {}, null);
+  same('pLoader снял удержание', pref.state.releases, 5);
+  same('pLoader отдал успех', plSuccess, 1);
+  pl.abort();
+  same('pLoader abort без удержания', pref.state.releases, 5);
+}
+
+/* Горизонт предзагрузки равен буферному окну 120 c, а не 180 c. */
+function testPrefetchHorizon(source) {
+  var fakeLog = { instances: [], destroyed: 0 };
+  var env = makeEnv(source, { hls: makeHlsClass(fakeLog) });
+  var pref = makeFakePrefetch({});
+  env.win.OrbitPrefetch = pref.factory;
+  var c = env.api.create(env.video, hookLog().hooks);
+  c.play('https://cdn.ntv.ru/vod.m3u8');
+  var inst = fakeLog.instances[0];
+  env.video.currentTime = 0;
+
+  inst.emit('hlsLevelUpdated', {
+    details: {
+      live: false,
+      fragments: [
+        { url: 'f0', start: 0 },
+        { url: 'f30', start: 30 },
+        { url: 'f60', start: 60 },
+        { url: 'f120', start: 120 },
+        { url: 'f121', start: 121 },
+        { url: 'f200', start: 200 }
+      ]
+    }
+  });
+  same('VOD: окно 120 c, не 180', pref.state.added,
+    ['f0', 'f30', 'f60', 'f120']);
+}
+
+/* levels()/mediaInfo(): метаданные качества для трея (roadmap §19). */
+function testLevelsApi(source) {
+  var fakeLog = { instances: [], destroyed: 0 };
+  var env = makeEnv(source, { hls: makeHlsClass(fakeLog) });
+
+  var fresh = env.api.create(env.video, hookLog().hooks);
+  same('levels без hls -> []', fresh.levels(), []);
+  same('mediaInfo без hls', fresh.mediaInfo(),
+    { currentLevel: -1, autoLevel: false, audioTrack: null, audioTracks: [] });
+
+  var c = env.api.create(env.video, hookLog().hooks);
+  c.play('https://cdn.ntv.ru/lv.m3u8');
+  var inst = fakeLog.instances[0];
+  same('levels до манифеста -> []', c.levels(), []);
+
+  inst.levels = [
+    {
+      attrs: {
+        CODECS: 'avc1.4d001f,mp4a.40.2',
+        RESOLUTION: '1920x1080',
+        BANDWIDTH: '5000000'
+      },
+      width: 1920, height: 1080, bitrate: 3660000, name: '1080p'
+    },
+    {
+      attrs: {
+        CODECS: 'avc1.4d001e,mp4a.40.2',
+        RESOLUTION: '1280x720',
+        'AVERAGE-BANDWIDTH': '2500000'
+      },
+      width: 1280, height: 720, bitrate: 2500000
+    },
+    { attrs: { RESOLUTION: '854x480', BANDWIDTH: '900000' } },
+    { attrs: { CODECS: 'avc1.640028,mp4a.40.2' } }
+  ];
+  inst.currentLevel = 1;
+  inst.loadLevel = 1;
+  inst.autoLevelEnabled = true;
+  inst.audioTracks = [
+    {
+      id: 0, name: 'Russian', lang: 'ru', audioCodec: 'mp4a.40.2',
+      attrs: { 'AVERAGE-BANDWIDTH': '128000' }
+    },
+    { id: 1, name: 'English', lang: 'en', attrs: {} }
+  ];
+  inst.audioTrack = 0;
+
+  var levels = c.levels();
+  same('levels: 4 уровня', levels.length, 4);
+  same('level0 index', levels[0].index, 0);
+  same('level0 width', levels[0].width, 1920);
+  same('level0 height', levels[0].height, 1080);
+  same('level0 bitrate', levels[0].bitrate, 3660000);
+  same('level0 videoCodec', levels[0].videoCodec, 'avc1.4d001f');
+  same('level0 audioCodec', levels[0].audioCodec, 'mp4a.40.2');
+  same('level0 audioBitrate отдельной дорожки', levels[0].audioBitrate, 128000);
+  same('level0 name', levels[0].name, '1080p');
+  same('level0 не текущий', levels[0].current, false);
+  same('level1 текущий', levels[1].current, true);
+  same('level1 bitrate', levels[1].bitrate, 2500000);
+  same('level2 width из RESOLUTION', levels[2].width, 854);
+  same('level2 height из RESOLUTION', levels[2].height, 480);
+  same('level2 bitrate из BANDWIDTH', levels[2].bitrate, 900000);
+  same('level2 audioCodec из дорожки', levels[2].audioCodec, 'mp4a.40.2');
+  same('level3 videoCodec из attrs.CODECS', levels[3].videoCodec, 'avc1.640028');
+  same('level3 width null', levels[3].width, null);
+  same('level3 bitrate null', levels[3].bitrate, null);
+  same('level3 name null', levels[3].name, null);
+  same('level3 не текущий', levels[3].current, false);
+
+  var info = c.mediaInfo();
+  same('mediaInfo currentLevel', info.currentLevel, 1);
+  same('mediaInfo autoLevel', info.autoLevel, true);
+  same('mediaInfo audioTrack index', info.audioTrack.index, 0);
+  same('mediaInfo audioTrack name', info.audioTrack.name, 'Russian');
+  same('mediaInfo audioTrack lang', info.audioTrack.lang, 'ru');
+  same('mediaInfo audioTrack codec', info.audioTrack.codec, 'mp4a.40.2');
+  same('mediaInfo audioTrack bitrate', info.audioTrack.bitrate, 128000);
+  same('mediaInfo audioTracks: 2', info.audioTracks.length, 2);
+  same('mediaInfo вторая дорожка без кодека', info.audioTracks[1].codec, null);
+
+  inst.currentLevel = -1;
+  same('currentLevel -1 -> loadLevel', c.mediaInfo().currentLevel, 1);
+  inst.loadLevel = 3;
+  same('loadLevel как запасной', c.mediaInfo().currentLevel, 3);
+
+  inst.audioTracks = [];
+  inst.audioTrack = -1;
+  var muxed = c.levels();
+  same('muxed: audioBitrate не выдуман', muxed[0].audioBitrate, null);
+  same('muxed: audioCodec из CODECS', muxed[0].audioCodec, 'mp4a.40.2');
+  same('muxed: аудиодорожек нет', c.mediaInfo().audioTracks.length, 0);
+  same('muxed: audioTrack null', c.mediaInfo().audioTrack, null);
+
+  c.stop();
+  same('stop: levels снова []', c.levels(), []);
+  same('stop: mediaInfo стабилен', c.mediaInfo(),
+    { currentLevel: -1, autoLevel: false, audioTrack: null, audioTracks: [] });
+}
+
 function testEs5(source) {
   check(source.indexOf('=>') < 0, 'ES5: нет стрелок');
   check(!/(^|[^\w$])(let|const)\s+[A-Za-z_$]/.test(source), 'ES5: нет let/const');
@@ -710,6 +1300,14 @@ function runSuite(source) {
   testErrors(source);
   testMediaRecovery(source);
   testVideoError(source);
+  testPauseResume(source);
+  testTimewarpApi(source);
+  testDegrade(source);
+  testPrefetchWiring(source);
+  testPrefetchAutoLoad(source);
+  testPrefetchYield(source);
+  testPrefetchHorizon(source);
+  testLevelsApi(source);
   testTeardown(source);
   testDestroyCancelsRetry(source);
   testVendorLoadAfterDestroy(source);
@@ -765,6 +1363,16 @@ var MUTATIONS = [
     replace: 'mediaAttempts < 0'
   },
   {
+    name: 'видео-восстановление отключено',
+    search: 'videoAttempts < VIDEO_RETRIES',
+    replace: 'videoAttempts < 0'
+  },
+  {
+    name: 'потолок буфера поднят до 600 c',
+    search: '    maxMaxBufferLength: BUFFER_LIMIT_SECONDS,',
+    replace: '    maxMaxBufferLength: 600,'
+  },
+  {
     name: 'teardown не уничтожает hls-инстанс',
     search: '      try { inst.destroy(); } catch (error) { note(error); }',
     replace: '      try { void inst; } catch (error) { note(error); }'
@@ -803,6 +1411,131 @@ var MUTATIONS = [
     name: 'destroy не снимает backoff-таймер',
     search: '      root.clearTimeout(retryTimer);\n      retryTimer = 0;',
     replace: '      retryTimer = 0;'
+  },
+  {
+    name: 'деградация не ужимает потолок секунд',
+    search: '          hls.config.maxMaxBufferLength = BUFFER_FALLBACK_SECONDS;',
+    replace: '          hls.config.maxMaxBufferLength = BUFFER_LIMIT_SECONDS;'
+  },
+  {
+    name: 'деградация не снимает fLoader',
+    search: '        hls.config.fLoader = null;',
+    replace: '        hls.config.fLoader = hls.config.fLoader;'
+  },
+  {
+    name: 'seekTo не зажимает в буфер',
+    search: '      var clamped = clampToBuffered(buffered, target);',
+    replace: '      var clamped = target;'
+  },
+  {
+    name: 'canTimewarp срабатывает на пустом буфере',
+    search: '      return !!info && info.span >= TIMEWARP_MIN_SPAN;',
+    replace: '      return !!info && info.span >= 0;'
+  },
+  {
+    name: 'buffer не считает ahead',
+    search: '        ahead: inside ? Math.max(0, range.end - current) : 0,',
+    replace: '        ahead: 0,'
+  },
+  {
+    name: 'LEVEL_UPDATED не кормит prefetch',
+    search: '      feedPrefetch(data);',
+    replace: '      void data;'
+  },
+  {
+    name: 'fLoader не ставится в конфиг',
+    search: '        config.fLoader = makeFragmentLoader(prefetch);',
+    replace: '        config.fLoader = null;'
+  },
+  {
+    name: 'кэш-hit не доходит до hls.js',
+    search: '          if (self.aborted) { return; }',
+    replace: '          if (true) { return; }'
+  },
+  {
+    name: 'stop не чистит кэш prefetch',
+    search: '    function clearAll() {\n      cancelRetry();\n      dropInstance();\n      clearPrefetch();',
+    replace: '    function clearAll() {\n      cancelRetry();\n      dropInstance();'
+  },
+  {
+    name: 'prefetch-скрипт грузится по неверному пути',
+    search: '    script.src = PREFETCH_URL;',
+    replace: "    script.src = 'js/nope.js';"
+  },
+  {
+    name: 'промах не делегирует штатному загрузчику',
+    search: '        this.inner.load(context, config, wrapped);',
+    replace: '        void 0;'
+  },
+  {
+    name: 'кастомный загрузчик не спрашивает кэш',
+    search: '        cached = prefetch.take(url);',
+    replace: '        cached = null;'
+  },
+  {
+    name: 'destroy не сбрасывает деградацию',
+    search: '      degraded = false;\n      prefetchEnabled = true;',
+    replace: '      void 0;'
+  },
+  {
+    name: 'hold() не удерживает prefetch',
+    search: '    if (!prefetchRef || loader.held) { return; }',
+    replace: '    if (!prefetchRef || true) { return; }'
+  },
+  {
+    name: 'release() не снимает удержание',
+    search: '    if (!loader.held) { return; }',
+    replace: '    if (true) { return; }'
+  },
+  {
+    name: 'onTimeout не снимает удержание',
+    search: '        done();\n        callbacks.onTimeout(stats, context, networkDetails);',
+    replace: '        callbacks.onTimeout(stats, context, networkDetails);'
+  },
+  {
+    name: 'pLoader не ставится в конфиг',
+    search: '        config.pLoader = makePlaylistLoader(prefetch);',
+    replace: '        config.pLoader = null;'
+  },
+  {
+    name: 'audioBitrate выдуман для muxed',
+    search: '        var audioBitrate = null;',
+    replace: '        var audioBitrate = 0;'
+  },
+  {
+    name: 'audioCodec не берётся из отдельной дорожки',
+    search: '        if (audio) {',
+    replace: '        if (false) {'
+  },
+  {
+    name: 'RESOLUTION не разбирается',
+    search: '          if (match) {',
+    replace: '          if (false) {'
+  },
+  {
+    name: 'videoCodec не берётся из attrs.CODECS',
+    search: "          level.videoCodec : codecFromAttrs(attrs, 'video');",
+    replace: '          level.videoCodec : null;'
+  },
+  {
+    name: 'currentLevel не падает на loadLevel',
+    search: '      if (current >= 0) { return current; }',
+    replace: '      if (true) { return current; }'
+  },
+  {
+    name: 'горизонт предзагрузки 180 c',
+    search: '      var horizon = current + PREFETCH_AHEAD_SECONDS;',
+    replace: '      var horizon = current + 180;'
+  },
+  {
+    name: 'liveBackBufferLength оставлен Infinity',
+    search: '    liveBackBufferLength: BUFFER_LIMIT_SECONDS\n  };',
+    replace: '    liveBackBufferLength: Infinity\n  };'
+  },
+  {
+    name: 'деградация не ужимает back-buffer',
+    search: '          hls.config.liveBackBufferLength = BUFFER_FALLBACK_SECONDS;',
+    replace: '          hls.config.liveBackBufferLength = BUFFER_LIMIT_SECONDS;'
   }
 ];
 

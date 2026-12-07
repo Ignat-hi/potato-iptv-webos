@@ -540,28 +540,30 @@
       return {navigator: {userAgent: ua}, webOSSystem: {}};
     }
 
+    function checkVersionCase(entry) {
+      var ua = uaFor(entry.build);
+      var local = createPlatform(scopeFor(ua));
+      var parsed = local.detect();
+
+      same('UA Chrome ' + entry.chrome + ' -> version ' + entry.version,
+        parsed.version, entry.version);
+      same('UA Chrome ' + entry.chrome + ' -> chrome field',
+        parsed.chrome, entry.chrome);
+      check(parsed.webos === true,
+        'UA Chrome ' + entry.chrome + ' -> webos true');
+      check(parsed.tv === true,
+        'UA Chrome ' + entry.chrome + ' -> tv true');
+      same('detect(ua) bypasses window for Chrome ' + entry.chrome,
+        local.detect(ua).version, entry.version);
+      same('version getter Chrome ' + entry.chrome,
+        local.version, entry.version);
+      same('isWebOS3 Chrome ' + entry.chrome,
+        local.isWebOS3(), entry.version === 3);
+    }
+
     /* --- UA table: every Enact entry, through detect() and the getter --- */
     for (index = 0; index < VERSION_CASES.length; index++) {
-      (function (entry) {
-        var ua = uaFor(entry.build);
-        var local = createPlatform(scopeFor(ua));
-        var parsed = local.detect();
-
-        same('UA Chrome ' + entry.chrome + ' -> version ' + entry.version,
-          parsed.version, entry.version);
-        same('UA Chrome ' + entry.chrome + ' -> chrome field',
-          parsed.chrome, entry.chrome);
-        check(parsed.webos === true,
-          'UA Chrome ' + entry.chrome + ' -> webos true');
-        check(parsed.tv === true,
-          'UA Chrome ' + entry.chrome + ' -> tv true');
-        same('detect(ua) bypasses window for Chrome ' + entry.chrome,
-          local.detect(ua).version, entry.version);
-        same('version getter Chrome ' + entry.chrome,
-          local.version, entry.version);
-        same('isWebOS3 Chrome ' + entry.chrome,
-          local.isWebOS3(), entry.version === 3);
-      }(VERSION_CASES[index]));
+      checkVersionCase(VERSION_CASES[index]);
     }
 
     /* --- UA fallbacks and cache behaviour --- */

@@ -1,0 +1,215 @@
+/* ============================================================
+   Potato IPTV — motion keyframes (css/anim.css)
+   ------------------------------------------------------------
+   Companion to js/anim.js. The module only toggles the classes
+   below; this file owns every keyframe. Load after css/style.css.
+
+   Rules of the layer:
+     - transform and opacity only — the 2016 SoC composites them;
+     - one-shot, finite animations: no infinite loops, no delays
+       beyond a stagger's own step;
+     - durations match the JS timing tokens exactly:
+         fast 120 ms, base 200 ms, slow 320 ms;
+     - a motion starts from the state the element is about to
+       leave and ends on its underlying CSS state, so removing
+       the class never produces a jump. Callers set the target
+       state class (.is-active / .is-on / .is-focused) first.
+
+   Chromium 38 safe: no custom properties, grid, gap,
+   backdrop-filter or clamp(). Basic @keyframes and transitions
+   only. prefers-reduced-motion does not exist on webOS 3.0;
+   the «Анимации» switch (html.no-anim) is the accessibility
+   path — the media query at the bottom is only a guard for
+   newer engines.
+   ============================================================ */
+
+/* ---------- screenFade — base 200 ms -----------------------
+   Incoming screen: the print surface comes up out of the dark.
+   Apply to the screen root together with .is-active. */
+.orbit-anim-screen-fade {
+  -webkit-animation: orbit-anim-screen-fade 200ms ease-out both;
+  animation: orbit-anim-screen-fade 200ms ease-out both;
+}
+@-webkit-keyframes orbit-anim-screen-fade {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+@keyframes orbit-anim-screen-fade {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+
+/* ---------- traySlide — base 200 ms ------------------------
+   Paper tray slides out from under the picture edge. The
+   direction class is added by js/anim.js (traySlide defaults to
+   right; pass { direction: 'left' } for the settings tray).
+   Apply together with .is-on. */
+.orbit-anim-tray-slide {
+  -webkit-animation: orbit-anim-tray-slide-right 200ms cubic-bezier(0.22, 0.61, 0.36, 1) both;
+  animation: orbit-anim-tray-slide-right 200ms cubic-bezier(0.22, 0.61, 0.36, 1) both;
+}
+.orbit-anim-tray-slide.orbit-anim-from-left {
+  -webkit-animation-name: orbit-anim-tray-slide-left;
+  animation-name: orbit-anim-tray-slide-left;
+}
+.orbit-anim-tray-slide.orbit-anim-from-right {
+  -webkit-animation-name: orbit-anim-tray-slide-right;
+  animation-name: orbit-anim-tray-slide-right;
+}
+@-webkit-keyframes orbit-anim-tray-slide-right {
+  from { opacity: 0; -webkit-transform: translate3d(18px, 0, 0); }
+  to   { opacity: 1; -webkit-transform: translate3d(0, 0, 0); }
+}
+@keyframes orbit-anim-tray-slide-right {
+  from { opacity: 0; transform: translate3d(18px, 0, 0); }
+  to   { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+@-webkit-keyframes orbit-anim-tray-slide-left {
+  from { opacity: 0; -webkit-transform: translate3d(-18px, 0, 0); }
+  to   { opacity: 1; -webkit-transform: translate3d(0, 0, 0); }
+}
+@keyframes orbit-anim-tray-slide-left {
+  from { opacity: 0; transform: translate3d(-18px, 0, 0); }
+  to   { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+/* ---------- focusScale — fast 120 ms -----------------------
+   A focused ticket receives a light physical press, then settles.
+   Deliberately small: 1.5% is visible at 3 m without blurring the
+   channel name or fighting the existing sprout border. */
+.orbit-anim-focus-scale {
+  -webkit-animation: orbit-anim-focus-scale 120ms ease-out both;
+  animation: orbit-anim-focus-scale 120ms ease-out both;
+}
+@-webkit-keyframes orbit-anim-focus-scale {
+  0%   { -webkit-transform: scale(1); }
+  45%  { -webkit-transform: scale(1.015); }
+  100% { -webkit-transform: scale(1); }
+}
+@keyframes orbit-anim-focus-scale {
+  0%   { transform: scale(1); }
+  45%  { transform: scale(1.015); }
+  100% { transform: scale(1); }
+}
+
+/* ---------- bannerIn — base 200 ms -------------------------
+   The channel ticket is stamped onto the picture: rises 16 px
+   and prints in. Apply together with .is-on. */
+.orbit-anim-banner-in {
+  -webkit-animation: orbit-anim-banner-in 200ms ease-out both;
+  animation: orbit-anim-banner-in 200ms ease-out both;
+}
+@-webkit-keyframes orbit-anim-banner-in {
+  from { opacity: 0; -webkit-transform: translate3d(0, 16px, 0); }
+  to   { opacity: 1; -webkit-transform: translate3d(0, 0, 0); }
+}
+@keyframes orbit-anim-banner-in {
+  from { opacity: 0; transform: translate3d(0, 16px, 0); }
+  to   { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+/* ---------- toastIn — fast 120 ms --------------------------
+   A paper slip drops from the top edge. Apply together with
+   .is-on. Short on purpose: a toast answers, it does not perform. */
+.orbit-anim-toast-in {
+  -webkit-animation: orbit-anim-toast-in 120ms ease-out both;
+  animation: orbit-anim-toast-in 120ms ease-out both;
+}
+@-webkit-keyframes orbit-anim-toast-in {
+  from { opacity: 0; -webkit-transform: translate3d(0, -12px, 0); }
+  to   { opacity: 1; -webkit-transform: translate3d(0, 0, 0); }
+}
+@keyframes orbit-anim-toast-in {
+  from { opacity: 0; transform: translate3d(0, -12px, 0); }
+  to   { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+/* ---------- landingReveal — slow 320 ms --------------------
+   One orchestrated arrival: each landing block rises 14 px and
+   prints in, staggered by js/anim.js (recommended step 40–60 ms,
+   at most one reveal per entry, never per keypress). The element
+   must already be in its final layout state. */
+.orbit-anim-landing-reveal {
+  -webkit-animation: orbit-anim-landing-reveal 320ms cubic-bezier(0.22, 0.61, 0.36, 1) both;
+  animation: orbit-anim-landing-reveal 320ms cubic-bezier(0.22, 0.61, 0.36, 1) both;
+}
+@-webkit-keyframes orbit-anim-landing-reveal {
+  from { opacity: 0; -webkit-transform: translate3d(0, 14px, 0); }
+  to   { opacity: 1; -webkit-transform: translate3d(0, 0, 0); }
+}
+@keyframes orbit-anim-landing-reveal {
+  from { opacity: 0; transform: translate3d(0, 14px, 0); }
+  to   { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+/* ---------- channelWipe — slow 320 ms ----------------------
+   The channel-change moment: a sprout hairline sweeps across the
+   picture, printing the new channel in. Apply to a scene-level
+   overlay element, together with no other state class; the layer
+   ends hidden. .orbit-wipe-layer is a ready-made sprite: a 4 px
+   rule at mid-height. Integration adds the element:
+       <div id="channel-wipe" class="orbit-wipe-layer"></div>
+   and may reposition it; the animation only touches scaleX and
+   opacity. */
+.orbit-wipe-layer {
+  position: absolute;
+  left: 0;
+  top: 538px;
+  width: 1920px;
+  height: 4px;
+  background: #C89BF0;
+  opacity: 0;
+  pointer-events: none;
+  z-index: 17;
+}
+
+.orbit-anim-channel-wipe {
+  -webkit-transform-origin: 0 50%;
+  transform-origin: 0 50%;
+  -webkit-animation: orbit-anim-channel-wipe 320ms linear both;
+  animation: orbit-anim-channel-wipe 320ms linear both;
+}
+.orbit-anim-channel-wipe.orbit-anim-from-right {
+  -webkit-transform-origin: 100% 50%;
+  transform-origin: 100% 50%;
+}
+@-webkit-keyframes orbit-anim-channel-wipe {
+  0%   { opacity: 0.9; -webkit-transform: scaleX(0); }
+  40%  { opacity: 0.9; -webkit-transform: scaleX(1); }
+  100% { opacity: 0;   -webkit-transform: scaleX(1); }
+}
+@keyframes orbit-anim-channel-wipe {
+  0%   { opacity: 0.9; transform: scaleX(0); }
+  40%  { opacity: 0.9; transform: scaleX(1); }
+  100% { opacity: 0;   transform: scaleX(1); }
+}
+
+/* ---------- «Анимации» off ---------------------------------
+   css/style.css already kills every transition and animation
+   under html.no-anim. These rules repeat the guarantee for the
+   motion classes alone, so anim.css stays correct if it is ever
+   inspected or loaded in isolation. */
+html.no-anim .orbit-anim-screen-fade,
+html.no-anim .orbit-anim-tray-slide,
+html.no-anim .orbit-anim-focus-scale,
+html.no-anim .orbit-anim-banner-in,
+html.no-anim .orbit-anim-toast-in,
+html.no-anim .orbit-anim-landing-reveal,
+html.no-anim .orbit-anim-channel-wipe {
+  -webkit-animation: none !important;
+  animation: none !important;
+}
+
+/* Guard for newer engines only; Chromium 38 ignores the block. */
+@media (prefers-reduced-motion: reduce) {
+  .orbit-anim-screen-fade,
+  .orbit-anim-tray-slide,
+  .orbit-anim-focus-scale,
+  .orbit-anim-banner-in,
+  .orbit-anim-toast-in,
+  .orbit-anim-landing-reveal,
+  .orbit-anim-channel-wipe {
+    -webkit-animation: none !important;
+    animation: none !important;
+  }
+}

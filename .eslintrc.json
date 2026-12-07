@@ -7,14 +7,23 @@
   },
   "globals": {
     "OrbitApp": "readonly",
+    "OrbitAwake": "readonly",
     "OrbitCatchup": "readonly",
+    "OrbitDeadlist": "readonly",
+    "OrbitDialog": "readonly",
     "OrbitEpg": "readonly",
     "OrbitEpgLive": "readonly",
     "OrbitFavorites": "readonly",
     "OrbitGuide": "readonly",
+    "OrbitHlsProbe": "readonly",
     "OrbitIcons": "readonly",
+    "OrbitKeys": "readonly",
     "OrbitLuna": "readonly",
     "OrbitMsePlayer": "readonly",
+    "OrbitNames": "readonly",
+    "OrbitOSK": "readonly",
+    "OrbitParental": "readonly",
+    "OrbitPlatform": "readonly",
     "OrbitPlaylist": "readonly",
     "OrbitReminders": "readonly",
     "OrbitRemote": "readonly",
@@ -29,7 +38,8 @@
     "webOS": "readonly"
   },
   "rules": {
-    "no-constant-condition": ["error", { "checkLoops": false }]
+    "no-constant-condition": ["error", { "checkLoops": false }],
+    "no-empty": ["error", { "allowEmptyCatch": true }]
   },
   "ignorePatterns": [
     "js/vendor/**",
@@ -65,6 +75,15 @@
       },
       "parserOptions": {
         "ecmaVersion": 2022
+      }
+    },
+    {
+      "files": ["services/**/*.js"],
+      "env": {
+        "node": true
+      },
+      "parserOptions": {
+        "ecmaVersion": 5
       }
     }
   ]

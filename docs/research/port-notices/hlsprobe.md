@@ -100,7 +100,7 @@ should gain, under the existing lennylxx entry:
 ```
 node js/hlsprobe.js --self-test                          -> 146 checks, PASS
 node tests/hlsprobe.test.js ./js/hlsprobe.js             -> 146 checks, PASS
-node tests/hlsprobe.test.js ./js/hlsprobe.js --self-test -> 30 sabotage mutations, PASS
+node tests/hlsprobe.test.js ./js/hlsprobe.js --self-test -> 29 sabotage mutations, PASS
 ```
 
 The sabotage list includes one mutation per compatibility gate, the attribute

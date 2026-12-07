@@ -830,16 +830,16 @@
       bare.api.status().state, 'unavailable');
     same('missing OrbitLuna tick is false', bare.api.tick(), false);
 
-    var lunaCalls = 0;
+    var blockedLunaCalls = 0;
     var unavailable = load({
       OrbitLuna: {
         available: false,
-        request: function () { lunaCalls++; },
-        subscribe: function () { lunaCalls++; }
+        request: function () { blockedLunaCalls++; },
+        subscribe: function () { blockedLunaCalls++; }
       }
     });
     same('unavailable bridge start is false', unavailable.api.start(), false);
-    same('unavailable bridge makes no luna call', lunaCalls, 0);
+    same('unavailable bridge makes no luna call', blockedLunaCalls, 0);
     same('unavailable bridge phase', unavailable.api.status().state, 'unavailable');
 
     var throwing = load().api.create({

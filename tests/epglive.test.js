@@ -89,7 +89,7 @@ function makeStorage() {
 }
 
 /* localStorage-подобное хранилище с length/key: модуль убирает старые
-   ключи orbit.epg.v1.* только если storage их перечисляет. */
+   ключи orbit.epg.v1.* и orbit.epg.v2.* только если storage их перечисляет. */
 function makeKeyedStorage() {
   var data = {};
   var api = {
@@ -317,8 +317,17 @@ function runSuite(loaded, bare, source) {
   same('cacheKey: stable for same url', live.cacheKey('https://a.example/e.xml'), keyA);
   truthy('cacheKey: different urls differ', keyA !== keyB, keyA + ' vs ' + keyB);
   truthy('cacheKey: versioned prefix',
-    keyA.indexOf('orbit.epg.v1.') === 0, keyA);
+    keyA.indexOf('orbit.epg.v2.') === 0, keyA);
   same('cacheKey: trims url', live.cacheKey('  https://a.example/e.xml '), keyA);
+  var keyOffset120 = live.cacheKey('https://a.example/e.xml', 120);
+  same('cacheKey: no offset equals offset 0',
+    live.cacheKey('https://a.example/e.xml'), live.cacheKey('https://a.example/e.xml', 0));
+  truthy('cacheKey: offset changes the key', keyA !== keyOffset120,
+    keyA + ' vs ' + keyOffset120);
+  same('cacheKey: offset is normalised (string/round)',
+    live.cacheKey('https://a.example/e.xml', '120'), keyOffset120);
+  truthy('cacheKey: negative offset differs from positive',
+    live.cacheKey('https://a.example/e.xml', -120) !== keyOffset120);
 
   /* --- 4. isGzipUrl ----------------------------------------------------- */
   same('isGzipUrl: .gz true', live.isGzipUrl('https://cdn.example/epg.xml.gz'), true);
@@ -360,7 +369,7 @@ function runSuite(loaded, bare, source) {
     typeof json === 'string' && json.length > 20, 'got ' + typeof json);
   var back = live.parseCache(json);
   truthy('parseCache: roundtrip returns an object', !!back);
-  same('cache: schema version is 1', JSON.parse(json).v, 1);
+  same('cache: schema version is 2', JSON.parse(json).v, 2);
   same('cache: channels stored as compact arrays',
     JSON.parse(json).channels[0], ['ntv', ['НТВ', 'NTV']]);
   same('cache: programme stored as compact array',
@@ -375,7 +384,46 @@ function runSuite(loaded, bare, source) {
   same('cache: programme fields roundtrip',
     [back.programmes[2].channel, back.programmes[2].start, back.programmes[2].stop,
       back.programmes[2].title], ['ntv', T1130, T1230, 'Noon News']);
-  same('cache: version field in parsed result', back.version, 1);
+  same('cache: version field in parsed result', back.version, 2);
+
+  /* Rich-поля и сдвиг — в том же компактном кеше. Обычная программа без
+     них остаётся массивом из 4 элементов и не раздувает квоту. */
+  same('cache: plain programme stays a 4-element array',
+    JSON.parse(json).programmes[0].length, 4);
+  same('cache: parsed plain programme has default rich fields',
+    [back.programmes[0].subTitle, back.programmes[0].episode,
+      back.programmes[0].isNew, back.programmes[0].isRepeat],
+    ['', '', false, false]);
+  var richProgramme = {
+    channel: 'r', start: NOW, stop: NOW + H, title: 'Матч',
+    subTitle: 'A at B', episode: 'S1 E2',
+    isNew: true, isLive: false, isPremiere: true, isRepeat: false
+  };
+  var richJson = live.serialize(
+    { channels: [], programmes: [richProgramme] },
+    { savedAt: NOW, offsetMinutes: 120 });
+  var richCache = live.parseCache(richJson);
+  same('cache: offset persisted',
+    [JSON.parse(richJson).o, richCache.offsetMinutes], [120, 120]);
+  same('cache: rich fields roundtrip',
+    [richCache.programmes[0].subTitle, richCache.programmes[0].episode,
+      richCache.programmes[0].isNew, richCache.programmes[0].isLive,
+      richCache.programmes[0].isPremiere, richCache.programmes[0].isRepeat],
+    ['A at B', 'S1 E2', true, false, true, false]);
+  same('cache: rich fields are optional trailing elements',
+    JSON.parse(richJson).programmes[0].length, 7);
+  var negOffsetJson = live.serialize(
+    { channels: [], programmes: [] }, { savedAt: NOW, offsetMinutes: -30 });
+  same('cache: negative offset persisted',
+    live.parseCache(negOffsetJson).offsetMinutes, -30);
+  var junkFlags = live.parseCache(JSON.stringify({
+    v: 2, savedAt: 1, o: 0, channels: [],
+    programmes: [['c', 1, 2, 'T', '', '', 99]]
+  }));
+  same('parseCache: junk flag bits ignored',
+    [junkFlags.programmes[0].isNew, junkFlags.programmes[0].isLive,
+      junkFlags.programmes[0].isPremiere, junkFlags.programmes[0].isRepeat],
+    [false, false, false, false]);
 
   var trickyCache = live.parseCache(live.serialize({
     channels: [{ id: 'q', names: ['Канал "Q"'] }],
@@ -402,33 +450,37 @@ function runSuite(loaded, bare, source) {
   same('serialize: empty epg is a valid cache',
     [emptyCache !== null, emptyCache.programmes.length], [true, 0]);
 
-  same('parseCache: broken json -> null', live.parseCache('{"v":1,'), null);
+  same('parseCache: broken json -> null', live.parseCache('{"v":2,'), null);
   same('parseCache: empty string -> null', live.parseCache(''), null);
   same('parseCache: non-string -> null',
     [live.parseCache(null), live.parseCache(undefined), live.parseCache(42)],
     [null, null, null]);
   same('parseCache: json null -> null', live.parseCache('null'), null);
   same('parseCache: array root -> null', live.parseCache('[]'), null);
-  same('parseCache: foreign schema version -> null',
+  same('parseCache: old v1 schema rejected',
     live.parseCache(JSON.stringify({
-      v: 2, savedAt: 1, url: '', channels: [], programmes: []
+      v: 1, savedAt: 1, url: '', channels: [], programmes: []
+    })), null);
+  same('parseCache: future schema version -> null',
+    live.parseCache(JSON.stringify({
+      v: 3, savedAt: 1, url: '', channels: [], programmes: []
     })), null);
   same('parseCache: missing programmes -> null',
-    live.parseCache(JSON.stringify({ v: 1, savedAt: 1, url: '', channels: [] })), null);
+    live.parseCache(JSON.stringify({ v: 2, savedAt: 1, url: '', channels: [] })), null);
   same('parseCache: savedAt is not a number -> null',
     live.parseCache(JSON.stringify({
-      v: 1, savedAt: 'now', url: '', channels: [], programmes: []
+      v: 2, savedAt: 'now', url: '', channels: [], programmes: []
     })), null);
   /* array-like с length:1e9 раньше крутил цикл миллиард раз на старте ТВ. */
   same('parseCache: array-like lengths without arrays -> null',
     live.parseCache(JSON.stringify({
-      v: 1, savedAt: 1, channels: { length: 1000000000 }, programmes: []
+      v: 2, savedAt: 1, channels: { length: 1000000000 }, programmes: []
     })), null);
   same('parseCache: non-string programme channel skipped',
     live.parseCache(JSON.stringify({
-      v: 1, savedAt: 1, channels: [], programmes: [[{ id: 'x' }, 1, 2, 'T']]
+      v: 2, savedAt: 1, channels: [], programmes: [[{ id: 'x' }, 1, 2, 'T']]
     })).programmes.length, 0);
-  var oversizedCache = { v: 1, savedAt: 1, channels: [], programmes: [] };
+  var oversizedCache = { v: 2, savedAt: 1, channels: [], programmes: [] };
   for (i = 0; i < 40001; i++) {
     oversizedCache.programmes.push(['c', 1, 2]);
   }
@@ -436,7 +488,7 @@ function runSuite(loaded, bare, source) {
     live.parseCache(JSON.stringify(oversizedCache)), null);
 
   var dirty = live.parseCache(JSON.stringify({
-    v: 1,
+    v: 2,
     savedAt: 5,
     url: 'u',
     channels: [['ok', ['N']], null, [], ['', ['X']]],
@@ -446,7 +498,7 @@ function runSuite(loaded, bare, source) {
   same('parseCache: skips malformed programme entries', dirty.programmes.length, 2);
   same('parseCache: missing title -> empty string', dirty.programmes[1].title, '');
   var backwards = live.parseCache(JSON.stringify({
-    v: 1, savedAt: 5, url: '', channels: [],
+    v: 2, savedAt: 5, url: '', channels: [],
     programmes: [['ok', 10, 5, 'T']]
   }));
   same('parseCache: stop before start clamped', backwards.programmes[0].stop, 10);
@@ -647,6 +699,124 @@ function runSuite(loaded, bare, source) {
   same('stale: failed refresh reports fromCache from state',
     [staleResult.ok, staleResult.error, staleResult.fromCache],
     [false, 'net-down', true]);
+
+  /* --- 9b. сдвиг источника в ключе кеша -------------------------------- */
+  var offsetStorage = makeStorage();
+  var offsetRequests = 0;
+  function offsetControllerFor(minutes, request) {
+    return live.create({
+      url: CACHE_URL,
+      offsetMinutes: minutes,
+      request: request,
+      storage: offsetStorage,
+      now: function () { return NOW; },
+      ttlMs: H
+    });
+  }
+  var offsetFirst = null;
+  offsetControllerFor(120, function (u, cb) { offsetRequests++; cb(null, XMLTV); })
+    .refresh(function (r) { offsetFirst = r; });
+  same('offset cache: network refresh ok',
+    [offsetFirst.ok, offsetFirst.fromCache, offsetRequests], [true, false, 1]);
+  var offsetStoredJson = offsetStorage.getItem(live.cacheKey(CACHE_URL, 120));
+  truthy('offset cache: written under the offset key',
+    typeof offsetStoredJson === 'string');
+  same('offset cache: not under the zero-offset key',
+    offsetStorage.getItem(live.cacheKey(CACHE_URL, 0)), null);
+  var offsetCached = offsetStoredJson ? live.parseCache(offsetStoredJson) : null;
+  same('offset cache: stored programmes are shifted',
+    offsetCached ? [offsetCached.programmes[0].start, offsetCached.programmes[0].stop] : null,
+    [T0800 + 2 * H, T0900 + 2 * H]);
+  same('offset cache: offset is stored',
+    offsetCached ? offsetCached.offsetMinutes : null, 120);
+
+  var offsetSecond = null;
+  var offsetSecondRequests = 0;
+  offsetControllerFor(120, function (u, cb) {
+    offsetSecondRequests++;
+    cb('net-down', '');
+  }).refresh(function (r) { offsetSecond = r; });
+  same('offset cache: fresh cache served without network',
+    [offsetSecond.ok, offsetSecond.fromCache, offsetSecondRequests], [true, true, 0]);
+
+  var offsetThird = null;
+  var offsetThirdRequests = 0;
+  offsetControllerFor(0, function (u, cb) { offsetThirdRequests++; cb(null, XMLTV); })
+    .refresh(function (r) { offsetThird = r; });
+  same('offset cache: changed offset misses the old cache',
+    [offsetThird.ok, offsetThird.fromCache, offsetThirdRequests], [true, false, 1]);
+  truthy('offset cache: zero-offset key now written',
+    typeof offsetStorage.getItem(live.cacheKey(CACHE_URL, 0)) === 'string');
+
+  /* Карта OrbitEpg.setSourceOffset(url) даёт тот же сдвиг и ключ. */
+  epg.clearSourceOffsets();
+  epg.setSourceOffset(CACHE_URL, 60);
+  var registryStorage = makeStorage();
+  var registryResult = null;
+  live.create({
+    url: CACHE_URL,
+    request: function (u, cb) { cb(null, XMLTV); },
+    storage: registryStorage,
+    now: function () { return NOW; },
+    ttlMs: H
+  }).refresh(function (r) { registryResult = r; });
+  var registryStored = registryStorage.getItem(live.cacheKey(CACHE_URL, 60));
+  same('offset cache: registry offset is applied',
+    [registryResult.ok, typeof registryStored], [true, 'string']);
+  same('offset cache: registry offset shifts programme times',
+    registryStored ? live.parseCache(registryStored).programmes[0].start : null,
+    T0800 + H);
+  var explicitStorage = makeStorage();
+  live.create({
+    url: CACHE_URL,
+    offsetMinutes: -30,
+    request: function (u, cb) { cb(null, XMLTV); },
+    storage: explicitStorage,
+    now: function () { return NOW; },
+    ttlMs: H
+  }).refresh(function () {});
+  same('offset cache: explicit offset wins over the registry',
+    [typeof explicitStorage.getItem(live.cacheKey(CACHE_URL, -30)),
+      explicitStorage.getItem(live.cacheKey(CACHE_URL, 60))],
+    ['string', null]);
+  epg.clearSourceOffsets();
+
+  /* Подмена сдвига в самом JSON: ключ верный, но payload врёт — читать
+     такие времена нельзя, источник перечитывается. */
+  var mismatchStorage = makeStorage();
+  mismatchStorage.setItem(live.cacheKey(CACHE_URL, 0),
+    live.serialize(parsed, { savedAt: NOW, offsetMinutes: 120 }));
+  var mismatchRequests = 0;
+  var mismatchResult = null;
+  live.create({
+    url: CACHE_URL,
+    request: function (u, cb) { mismatchRequests++; cb(null, XMLTV); },
+    storage: mismatchStorage,
+    now: function () { return NOW; },
+    ttlMs: H
+  }).refresh(function (r) { mismatchResult = r; });
+  same('offset cache: mismatched payload offset rejected',
+    [mismatchResult.ok, mismatchResult.fromCache, mismatchRequests],
+    [true, false, 1]);
+
+  var clearStorage = makeStorage();
+  var clearOffsetController = live.create({
+    url: CACHE_URL,
+    offsetMinutes: -30,
+    request: function (u, cb) { cb(null, XMLTV); },
+    storage: clearStorage,
+    now: function () { return NOW; },
+    ttlMs: H
+  });
+  clearOffsetController.refresh(function () {});
+  truthy('offset cache: clearCache fixture written',
+    typeof clearStorage.getItem(live.cacheKey(CACHE_URL, -30)) === 'string');
+  same('offset cache: clearCache removes the offset key',
+    clearOffsetController.clearCache(), true);
+  same('offset cache: offset key gone after clearCache',
+    clearStorage.getItem(live.cacheKey(CACHE_URL, -30)), null);
+  same('offset cache: status reports the offset',
+    clearOffsetController.status().offsetMinutes, -30);
 
   var resetStorage = makeStorage();
   var resetController = live.create({
@@ -1121,6 +1291,7 @@ function runSuite(loaded, bare, source) {
 
   var retryStorage = makeKeyedStorage();
   retryStorage.setItem('orbit.epg.v1.stale', 'old');
+  retryStorage.setItem('orbit.epg.v2.stale', 'old2');
   var retryAttempts = 0;
   var originalSet = retryStorage.setItem;
   retryStorage.setItem = function (key, value) {
@@ -1143,8 +1314,9 @@ function runSuite(loaded, bare, source) {
   retryController.refresh(function (r) { retryResult = r; });
   same('storage: quota retry after sweeping succeeds',
     [retryResult.ok, retryController.status().cached, retryAttempts,
-      retryStorage.getItem('orbit.epg.v1.stale')],
-    [true, true, 2, null]);
+      retryStorage.getItem('orbit.epg.v1.stale'),
+      retryStorage.getItem('orbit.epg.v2.stale')],
+    [true, true, 2, null, null]);
 
   /* --- 15. штатные request/storage ------------------------------------- */
   var defaultStoreController = live.create({
@@ -1340,11 +1512,11 @@ function runSuite(loaded, bare, source) {
     [true, true, true]);
 
   /* --- 17. clearCache и loading --------------------------------------- */
-  var clearStorage = makeStorage();
+  var clearStorage2 = makeStorage();
   var clearController = live.create({
     url: CACHE_URL,
     request: function (u, cb) { cb(null, XMLTV); },
-    storage: clearStorage,
+    storage: clearStorage2,
     now: function () { return NOW; },
     ttlMs: H,
     windowBeforeMs: 2 * H,
@@ -1353,9 +1525,9 @@ function runSuite(loaded, bare, source) {
   clearController.refresh(function () {});
   var clearKey = live.cacheKey(CACHE_URL);
   truthy('clearCache: cache exists before clear',
-    typeof clearStorage.getItem(clearKey) === 'string');
+    typeof clearStorage2.getItem(clearKey) === 'string');
   same('clearCache: returns true', clearController.clearCache(), true);
-  same('clearCache: storage entry removed', clearStorage.getItem(clearKey), null);
+  same('clearCache: storage entry removed', clearStorage2.getItem(clearKey), null);
   var clearStatus = clearController.status();
   same('clearCache: in-memory data reset',
     [clearStatus.hasData, clearStatus.programmes, clearStatus.cached],
@@ -1676,6 +1848,72 @@ var MUTATIONS = [
     name: 'anchor not forwarded to the parser',
     search: 'anchor: anchorValue,',
     replace: 'anchor: undefined,'
+  },
+  {
+    name: 'cache key ignores the source offset',
+    search: "return CACHE_PREFIX + hashText(trimText(url) + '|' + offsetMinutesOf(offsetMinutes));",
+    replace: 'return CACHE_PREFIX + hashText(trimText(url));'
+  },
+  {
+    name: 'cache payload offset not written',
+    search: '        o: offsetMinutes,',
+    replace: '        o: 0,'
+  },
+  {
+    name: 'cache payload offset not parsed',
+    search: '      var offsetMinutes = offsetMinutesOf(raw.o);',
+    replace: '      var offsetMinutes = 0;'
+  },
+  {
+    name: 'rich sub-title dropped by the serializer',
+    search: '        var subTitle = trimText(item.subTitle);',
+    replace: "        var subTitle = '';"
+  },
+  {
+    name: 'rich episode dropped by the serializer',
+    search: '        var episode = trimText(item.episode);',
+    replace: "        var episode = '';"
+  },
+  {
+    name: 'rich flags dropped by the serializer',
+    search: '        var flags = programmeFlags(item);',
+    replace: '        var flags = 0;'
+  },
+  {
+    name: 'rich flags dropped by parseCache',
+    search: '          Math.floor(item[6]) : 0;',
+    replace: '          0 : 0;'
+  },
+  {
+    name: 'cache payload offset mismatch accepted',
+    search: '        if (cache && cache.offsetMinutes !== offsetMinutes) {',
+    replace: '        if (false) {'
+  },
+  {
+    name: 'registry offset ignored by create',
+    search: '        return offsetMinutesOf(api.sourceOffset(url));',
+    replace: '        return 0;'
+  },
+  {
+    name: 'explicit offset option ignored by create',
+    search: '      offsetMinutesOf(config.offsetMinutes) : null;',
+    replace: '      0 : null;'
+  },
+  {
+    name: 'offset not forwarded to the parser',
+    search: '              lang: lang,\n              offsetMinutes: offsetMinutes',
+    replace: '              lang: lang,\n              offsetMinutes: 0'
+  },
+  {
+    name: 'clearCache ignores the source offset',
+    search: '          storage.removeItem(cacheKey(url, currentOffset()));',
+    replace: '          storage.removeItem(cacheKey(url));'
+  },
+  {
+    name: 'legacy cache keys never swept',
+    search: '              (key.indexOf(CACHE_PREFIX) === 0 ||\n' +
+      '                key.indexOf(LEGACY_CACHE_PREFIX) === 0)) {',
+    replace: '              key.indexOf(CACHE_PREFIX) === 0) {'
   }
 ];
 

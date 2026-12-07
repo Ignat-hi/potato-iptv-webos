@@ -1,0 +1,494 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Orbit HW probe — webOS 3.0</title>
+<style>
+  html, body { margin: 0; padding: 0; background: #101418; color: #f2f2f2; }
+  body { font-family: sans-serif; font-size: 18px; line-height: 1.35; padding: 20px 26px 60px; }
+  h1 { font-size: 30px; margin: 0 0 8px; }
+  h2 { font-size: 24px; margin: 28px 0 10px; color: #8fd3ff; }
+  p.hint { color: #c8c8c8; max-width: 1100px; }
+  section { border-top: 1px solid #2c343c; padding-top: 6px; }
+  table { border-collapse: collapse; width: 100%; margin: 10px 0 16px; }
+  th, td { border: 1px solid #39434d; padding: 8px 10px; text-align: left; vertical-align: top; }
+  th { background: #1b232b; font-weight: 600; }
+  td.mono, pre { font-family: monospace; font-size: 15px; }
+  pre.out { background: #0a0d10; border: 1px solid #39434d; padding: 10px; white-space: pre-wrap; margin: 8px 0; }
+  button { font-size: 18px; padding: 10px 16px; margin: 4px 8px 4px 0; background: #2b6ea8; color: #fff; border: 0; border-radius: 4px; }
+  button:hover { background: #3a86c8; }
+  button.big { font-size: 20px; padding: 12px 20px; }
+  button.alt { background: #46525c; }
+  input[type=text] { font-size: 16px; padding: 8px; width: 62%; background: #0a0d10; color: #fff; border: 1px solid #39434d; }
+  video { background: #000; border: 1px solid #39434d; width: 640px; max-width: 100%; }
+  .test { border: 1px solid #39434d; padding: 12px; margin: 12px 0; background: #151b21; }
+  .test h3 { margin: 0 0 6px; font-size: 20px; }
+  .note { color: #b9c3cc; font-size: 15px; }
+  .ok { color: #7ee08b; font-weight: 600; }
+  .bad { color: #ff8b8b; font-weight: 600; }
+  .unknown { color: #ffd479; font-weight: 600; }
+  textarea { width: 100%; box-sizing: border-box; background: #0a0d10; color: #eaeaea; border: 1px solid #39434d; font-family: monospace; font-size: 14px; padding: 10px; }
+</style>
+</head>
+<body>
+
+<h1>Orbit HW probe — LG OLED55E6V, webOS 3.0 (05.70.45)</h1>
+<p class="hint">
+  Страница показывает <b>измерения</b>, а не готовый вывод. Гипотезы из
+  <span class="mono">docs/research/hw-decode-mp2-h264-hevc.md</span> вынесены в отдельную колонку:
+  совпадение с гипотезой — не доказательство, важен сырой результат.
+  Эмулятор не отвечает на вопрос о железе телевизора (research §6.4).
+</p>
+
+<section>
+  <h2>0. Окружение</h2>
+  <table class="kv"><tbody id="envBody"></tbody></table>
+</section>
+
+<section>
+  <h2>1. MSE: MediaSource.isTypeSupported</h2>
+  <p class="hint">
+    Гипотеза §3: <span class="mono">true, false, false, false, false, false</span>.
+    Если любая HEVC/MP2-строка вернула <b>true</b> — это важная новость, отметьте её в отчёте.
+  </p>
+  <button id="runMse" class="big">Прогнать матрицу</button>
+  <table>
+    <thead>
+      <tr><th>Тип</th><th>Гипотеза</th><th>Измерено</th><th>Совпало</th></tr>
+    </thead>
+    <tbody id="mseBody"></tbody>
+  </table>
+</section>
+
+<section>
+  <h2>2. Нативный HLS (платформенный декодер, не MSE)</h2>
+  <p class="hint">
+    Порядок §6.2: сначала <span class="mono">hevc_mp2</span>; если он не играет — split-тесты
+    <span class="mono">hevc_aac</span> и <span class="mono">h264_mp2</span>.
+    Перед «Играть» убедитесь, что звук телевизора слышен: страница включает звук по нажатию,
+    но кнопка «Тон: да» — единственная надёжная проверка MP2.
+  </p>
+  <video id="stage" controls playsinline muted></video>
+  <div id="streamRows"></div>
+</section>
+
+<section>
+  <h2>3. Отчёт</h2>
+  <p class="hint">
+    «Собрать отчёт» кладёт JSON в поле ниже: UA, матрица MSE, сырые samples по каждому потоку,
+    вердикт и отметка «тон слышен». Скопируйте текст или сфотографируйте экран.
+  </p>
+  <button id="buildReport" class="big">Собрать отчёт</button>
+  <button id="copyReport" class="big alt">Копировать</button>
+  <p id="copyState" class="note"></p>
+  <textarea id="report" rows="18" readonly spellcheck="false"></textarea>
+</section>
+
+<script>
+(function () {
+  'use strict';
+
+  var MSE_TYPES = [
+    { type: 'video/mp4; codecs="avc1.42E01E, mp4a.40.2"', hypothesis: true },
+    { type: 'video/mp4; codecs="hvc1.1.6.L93.B0"', hypothesis: false },
+    { type: 'video/mp4; codecs="hev1.1.6.L93.B0"', hypothesis: false },
+    { type: 'video/mp4; codecs="avc1.42E01E, mp2a"', hypothesis: false },
+    { type: 'audio/mp4; codecs="mp4a.6B"', hypothesis: false },
+    { type: 'video/mp2t; codecs="avc1.42E01E,mp4a.40.2"', hypothesis: false }
+  ];
+
+  var STREAMS = [
+    {
+      id: 'h264_aac',
+      title: 'H.264 + AAC — контроль',
+      file: 'samples/h264_aac.m3u8',
+      note: 'Известно рабочий путь. Если не играет — проблема в стенде (сервер, сеть, CORS), а не в кодеках.'
+    },
+    {
+      id: 'h264_mp2',
+      title: 'H.264 + MP2',
+      file: 'samples/h264_mp2.m3u8',
+      note: 'Проверяет MP2 внутри HLS при заведомо рабочем видео.'
+    },
+    {
+      id: 'hevc_aac',
+      title: 'HEVC + AAC',
+      file: 'samples/hevc_aac.m3u8',
+      note: 'Проверяет HEVC внутри HLS при заведомо рабочем аудио.'
+    },
+    {
+      id: 'hevc_mp2',
+      title: 'HEVC + MP2 — решающий',
+      file: 'samples/hevc_mp2.m3u8',
+      note: 'Один поток закрывает оба вопроса §6.2, если играет со звуком.'
+    }
+  ];
+
+  var video = document.getElementById('stage');
+  var activeRow = null;
+  var mseResults = null;
+  var rows = [];
+
+  function nowIso() {
+    try { return new Date().toISOString(); } catch (error) { return String(new Date()); }
+  }
+
+  function el(tag, text, className) {
+    var node = document.createElement(tag);
+    if (text !== null && text !== undefined) { node.textContent = String(text); }
+    if (className) { node.className = className; }
+    return node;
+  }
+
+  function button(label, className) {
+    var node = el('button', label, className || '');
+    node.type = 'button';
+    return node;
+  }
+
+  function cell(row, text, className) {
+    var td = el('td', text, className || '');
+    row.appendChild(td);
+    return td;
+  }
+
+  function canPlay(type) {
+    try {
+      var answer = video.canPlayType(type);
+      return answer ? answer : 'нет';
+    } catch (error) {
+      return 'throw';
+    }
+  }
+
+  function buildEnv() {
+    var body = document.getElementById('envBody');
+    var values = [
+      ['User-Agent', navigator.userAgent],
+      ['platform', navigator.platform || 'n/a'],
+      ['window.MediaSource', window.MediaSource ? 'есть' : 'НЕТ'],
+      ['MediaSource.isTypeSupported', (window.MediaSource && window.MediaSource.isTypeSupported) ? 'есть' : 'НЕТ'],
+      ['canPlayType application/vnd.apple.mpegurl', canPlay(('application/vnd.apple.mpegurl'))],
+      ['canPlayType application/x-mpegURL', canPlay('application/x-mpegURL')],
+      ['canPlayType video/mp2t', canPlay('video/mp2t')],
+      ['window.Hls (hls.js)', window.Hls ? ('есть, ' + (window.Hls.version || '?')) : 'нет (для этого зонда не нужен)']
+    ];
+    var i;
+    for (i = 0; i < values.length; i++) {
+      var tr = document.createElement('tr');
+      cell(tr, values[i][0]);
+      cell(tr, values[i][1], 'mono');
+      body.appendChild(tr);
+    }
+  }
+
+  function runMse() {
+    var body = document.getElementById('mseBody');
+    body.innerHTML = '';
+    mseResults = [];
+    var i;
+    for (i = 0; i < MSE_TYPES.length; i++) {
+      var spec = MSE_TYPES[i];
+      var supported = null;
+      var measured;
+      if (!window.MediaSource || typeof window.MediaSource.isTypeSupported !== 'function') {
+        measured = 'нет MediaSource';
+      } else {
+        try {
+          supported = !!window.MediaSource.isTypeSupported(spec.type);
+          measured = supported ? 'true' : 'false';
+        } catch (error) {
+          measured = 'throw: ' + (error && error.message ? error.message : error);
+        }
+      }
+      var match = (supported === null) ? 'n/a' : (supported === spec.hypothesis ? 'да' : 'НЕТ');
+      var tr = document.createElement('tr');
+      cell(tr, spec.type, 'mono');
+      cell(tr, spec.hypothesis ? 'true' : 'false', 'mono');
+      cell(tr, measured, 'mono ' + (supported === null ? 'unknown' : (supported ? 'ok' : 'bad')));
+      cell(tr, match, match === 'НЕТ' ? 'bad' : (match === 'n/a' ? 'unknown' : 'ok'));
+      body.appendChild(tr);
+      mseResults.push({
+        type: spec.type,
+        hypothesis: spec.hypothesis,
+        supported: supported,
+        measured: measured,
+        match: match
+      });
+    }
+  }
+
+  function sampleOnce() {
+    var error = null;
+    if (video.error) {
+      error = { code: video.error.code, message: video.error.message || '' };
+    }
+    return {
+      current: video.currentTime,
+      ready: video.readyState,
+      width: video.videoWidth,
+      height: video.videoHeight,
+      frames: (typeof video.webkitDecodedFrameCount === 'number') ? video.webkitDecodedFrameCount : null,
+      audio: (typeof video.webkitAudioDecodedByteCount === 'number') ? video.webkitAudioDecodedByteCount : null,
+      error: error
+    };
+  }
+
+  function isNumber(value) {
+    return typeof value === 'number' && isFinite(value);
+  }
+
+  function judge(result) {
+    if (result.error) { return 'FAIL (error ' + result.error.code + ')'; }
+    var samples = result.samples;
+    if (samples.length < 3) { return 'НЕТ ДАННЫХ'; }
+    var first = samples[0];
+    var last = samples[samples.length - 1];
+    var advanced = last.current - first.current;
+    var framesGrew = (isNumber(first.frames) && isNumber(last.frames)) ? (last.frames > first.frames) : null;
+    var videoOk = last.ready >= 2 && last.width > 0 && advanced >= 1.5;
+    if (videoOk && framesGrew === true) { return 'VIDEO OK'; }
+    if (videoOk && framesGrew === null) { return 'VIDEO OK? (frames n/a)'; }
+    if (last.ready >= 2 && last.width > 0) { return 'ЧАСТИЧНО (кадры/время)'; }
+    return 'FAIL';
+  }
+
+  function renderRow(row) {
+    var result = row.result;
+    if (!result) { return; }
+    var lines = [];
+    lines.push('URL: ' + result.url);
+    lines.push('вердикт: ' + result.verdict + '   тон слышен: ' +
+      (result.heard === true ? 'да' : (result.heard === false ? 'нет' : 'не отмечено')));
+    if (result.playRejected) { lines.push('play() отклонён: ' + result.playRejected); }
+    if (result.error) { lines.push('error: code=' + result.error.code + ' ' + result.error.message); }
+    var samples = result.samples;
+    if (samples.length) {
+      var first = samples[0];
+      var last = samples[samples.length - 1];
+      lines.push('t=' + last.t.toFixed(1) + 's  readyState=' + last.ready +
+        '  size=' + last.width + 'x' + last.height +
+        '  currentTime=' + last.current.toFixed(2) + ' (+' + (last.current - first.current).toFixed(2) + ')');
+      lines.push('decodedFrames=' + (last.frames === null ? 'n/a' : last.frames) +
+        ' (+' + ((isNumber(first.frames) && isNumber(last.frames)) ? (last.frames - first.frames) : 'n/a') + ')' +
+        '  audioBytes=' + (last.audio === null ? 'n/a' : last.audio) +
+        ' (+' + ((isNumber(first.audio) && isNumber(last.audio)) ? (last.audio - first.audio) : 'n/a') + ')');
+    }
+    row.out.textContent = lines.join('\n');
+    if (row.status) {
+      row.status.textContent = result.verdict;
+      row.status.className = result.verdict.indexOf('VIDEO OK') === 0 ? 'ok' :
+        (result.verdict === 'FAIL' || result.verdict.indexOf('FAIL') === 0 ? 'bad' : 'unknown');
+    }
+  }
+
+  function finishRow(row) {
+    if (row.timer) { clearTimeout(row.timer); row.timer = 0; }
+    if (!row.result) { return; }
+    row.result.verdict = judge(row.result);
+    renderRow(row);
+  }
+
+  function stopActive() {
+    if (!activeRow) { return; }
+    var row = activeRow;
+    activeRow = null;
+    if (row.timer) { clearTimeout(row.timer); row.timer = 0; }
+    if (row.result && row.result.verdict === 'PENDING') { finishRow(row); }
+    try { video.pause(); } catch (error) { /* no-op */ }
+  }
+
+  function pollRow(row) {
+    row.timer = 0;
+    if (activeRow !== row || !row.result) { return; }
+    var sample = sampleOnce();
+    row.result.samples.push({
+      t: (new Date().getTime() - row.startedAt) / 1000,
+      current: sample.current,
+      ready: sample.ready,
+      width: sample.width,
+      height: sample.height,
+      frames: sample.frames,
+      audio: sample.audio,
+      error: sample.error
+    });
+    if (sample.error && !row.result.error) { row.result.error = sample.error; }
+    renderRow(row);
+    var elapsed = (new Date().getTime() - row.startedAt) / 1000;
+    if (row.result.error || elapsed >= 20) {
+      finishRow(row);
+      return;
+    }
+    row.timer = setTimeout(function () { pollRow(row); }, 500);
+  }
+
+  function playRow(row) {
+    stopActive();
+    row.result = {
+      id: row.spec.id,
+      title: row.spec.title,
+      url: row.input.value,
+      startedAt: nowIso(),
+      verdict: 'PENDING',
+      heard: null,
+      error: null,
+      playRejected: null,
+      samples: []
+    };
+    row.startedAt = new Date().getTime();
+    renderRow(row);
+    video.muted = false;
+    video.volume = 1;
+    try {
+      video.src = row.input.value;
+      video.load();
+    } catch (error) {
+      row.result.error = { code: 0, message: String(error && error.message ? error.message : error) };
+      finishRow(row);
+      return;
+    }
+    activeRow = row;
+    var playing = null;
+    try {
+      playing = video.play();
+    } catch (playError) {
+      row.result.playRejected = String(playError && playError.message ? playError.message : playError);
+    }
+    if (playing && typeof playing.then === 'function') {
+      playing.then(null, function (reason) {
+        row.result.playRejected = String(reason || '');
+        renderRow(row);
+      });
+    }
+    row.timer = setTimeout(function () { pollRow(row); }, 500);
+  }
+
+  function setHeard(row, heard) {
+    if (!row.result) {
+      row.result = {
+        id: row.spec.id,
+        title: row.spec.title,
+        url: row.input.value,
+        startedAt: nowIso(),
+        verdict: 'НЕ ЗАПУСКАЛСЯ',
+        heard: heard,
+        error: null,
+        playRejected: null,
+        samples: []
+      };
+    } else {
+      row.result.heard = heard;
+    }
+    renderRow(row);
+  }
+
+  /* Обработчики строки объявлены вне цикла: JSHint W083 не любит
+     функции внутри for, замыкающие переменные строки. */
+  function bindRow(row, play, stop, heardYes, heardNo) {
+    play.onclick = function () { playRow(row); };
+    stop.onclick = function () { stopActive(); };
+    heardYes.onclick = function () { setHeard(row, true); };
+    heardNo.onclick = function () { setHeard(row, false); };
+  }
+
+  function buildRows() {
+    var host = document.getElementById('streamRows');
+    var i;
+    for (i = 0; i < STREAMS.length; i++) {
+      var spec = STREAMS[i];
+      var box = el('div', null, 'test');
+      var title = el('h3', spec.title);
+      box.appendChild(title);
+      box.appendChild(el('div', spec.note, 'note'));
+
+      var input = document.createElement('input');
+      input.type = 'text';
+      input.value = spec.file;
+      input.size = 60;
+      box.appendChild(input);
+
+      var controls = el('div');
+      var play = button('Играть', 'big');
+      var stop = button('Стоп', 'alt');
+      var heardYes = button('Тон: да', 'alt');
+      var heardNo = button('Тон: нет', 'alt');
+      controls.appendChild(play);
+      controls.appendChild(stop);
+      controls.appendChild(heardYes);
+      controls.appendChild(heardNo);
+      box.appendChild(controls);
+
+      var status = el('div', '—', 'unknown');
+      box.appendChild(status);
+      var out = el('pre', '—', 'out');
+      box.appendChild(out);
+
+      var row = {
+        spec: spec,
+        input: input,
+        status: status,
+        out: out,
+        result: null,
+        timer: 0,
+        startedAt: 0
+      };
+      bindRow(row, play, stop, heardYes, heardNo);
+
+      host.appendChild(box);
+      rows.push(row);
+    }
+  }
+
+  function buildReport() {
+    var streams = [];
+    var i;
+    for (i = 0; i < rows.length; i++) {
+      var row = rows[i];
+      if (row.result) {
+        streams.push(row.result);
+      } else {
+        streams.push({ id: row.spec.id, title: row.spec.title, verdict: 'НЕ ЗАПУСКАЛСЯ', url: row.input.value });
+      }
+    }
+    var report = {
+      page: 'orbit-hw-probe/1',
+      generatedAt: nowIso(),
+      userAgent: navigator.userAgent,
+      platform: navigator.platform || 'n/a',
+      mediaSource: !!window.MediaSource,
+      canPlayType: {
+        appleMpegurl: canPlay('application/vnd.apple.mpegurl'),
+        xMpegUrl: canPlay('application/x-mpegURL'),
+        mp2t: canPlay('video/mp2t')
+      },
+      mse: mseResults === null ? 'матрица не запускалась' : mseResults,
+      streams: streams,
+      note: 'heard=true только если оператор реально слышал тон 440 Гц. Эмулятор не характеризует железо E6V.'
+    };
+    document.getElementById('report').value = JSON.stringify(report, null, 2);
+    document.getElementById('copyState').textContent = 'Отчёт собран.';
+    return report;
+  }
+
+  function copyReport() {
+    var area = document.getElementById('report');
+    if (!area.value) { buildReport(); }
+    area.focus();
+    area.select();
+    var ok = false;
+    try { ok = document.execCommand('copy'); } catch (error) { ok = false; }
+    document.getElementById('copyState').textContent = ok ?
+      'Скопировано в буфер обмена.' :
+      'Автокопирование недоступно: выделите текст и скопируйте вручную.';
+  }
+
+  buildEnv();
+  buildRows();
+  document.getElementById('runMse').onclick = runMse;
+  document.getElementById('buildReport').onclick = buildReport;
+  document.getElementById('copyReport').onclick = copyReport;
+}());
+</script>
+</body>
+</html>

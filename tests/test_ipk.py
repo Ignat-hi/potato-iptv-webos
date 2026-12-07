@@ -46,6 +46,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 APP_PREFIX = "usr/palm/applications"
 PKG_PREFIX = "usr/palm/packages"
+SERVICES_PREFIX = "usr/palm/services"
 
 REQUIRED_CONTROL = [
     "Package", "Version", "Section", "Priority", "Architecture",
@@ -83,6 +84,9 @@ L_INDEX_REFS = "все script/link из index.html есть в пакете"
 L_COMPOSITION = "состав пакета совпадает с файлами приложения"
 L_DIRS = "записи каталогов покрывают usr/… и все подкаталоги"
 L_CONTENT = "содержимое файлов в пакете совпадает с деревом проекта"
+L_SERVICE_COMPOSITION = "файлы сервисов в пакете совпадают с services/"
+L_SERVICE_CONTENT = "содержимое файлов сервисов совпадает с деревом проекта"
+L_SERVICE_MODE = "у файлов сервисов режим 0644, у bin/ и libexec/ — 0755"
 
 # src/href, но не data-src/ng-src (перед именем атрибута не должно быть
 # буквы/дефиса). Значение — до кавычки.
@@ -243,6 +247,25 @@ def read_tar(members, member_name):
     return [], f"член {member_name} не найден"
 
 
+def tar_modes(members, member_name):
+    """{path: mode & 0o777} для файлов внутри tar-члена. Режим нужен
+    сервисам: JS/JSON — 0644, будущие бинарники в bin/ — 0755."""
+    for member in members:
+        if member["name"] != member_name:
+            continue
+        try:
+            raw = gzip.decompress(member["data"])
+            modes = {}
+            with tarfile.open(fileobj=io.BytesIO(raw), mode="r:") as tar:
+                for entry in tar.getmembers():
+                    if entry.isfile():
+                        modes[norm(entry.name)] = entry.mode & 0o777
+            return modes
+        except Exception:  # noqa: BLE001 — битый tar уже ловится отдельной проверкой
+            return {}
+    return {}
+
+
 def control_fields(entries):
     """Текст control -> dict полей. Строки-продолжения (с пробела) не поля."""
     text = ""
@@ -333,6 +356,7 @@ def validate(path):
 
     info = disk_appinfo()
     app_id = fields.get("Package") or info.get("id") or ""
+    disk_id = info.get("id") or app_id
     check(bool(app_id) and app_id == info.get("id"), L_CONTROL_PACKAGE,
           f"Package={app_id!r}, appinfo.id={info.get('id')!r}")
     check(bool(fields.get("Version")) and fields.get("Version") == info.get("version"),
@@ -352,12 +376,16 @@ def validate(path):
 
     app_root = f"{APP_PREFIX}/{app_id}"
     pkg_root = f"{PKG_PREFIX}/{app_id}"
+    # Сервисы ищем по id из appinfo.json на диске: поле Package в подделанном
+    # control не должно превращать проверку сервисов в SystemExit.
+    service_map = import_builder().walk_service_files(disk_id)
     ancestors = {"usr", "usr/palm", APP_PREFIX, PKG_PREFIX}
     outside = [
         name for name in data_names
         if name not in ancestors
         and not (name == app_root or name.startswith(app_root + "/"))
         and not (name == pkg_root or name.startswith(pkg_root + "/"))
+        and not (name == SERVICES_PREFIX or name.startswith(SERVICES_PREFIX + "/"))
     ]
     check(not outside, L_LAYOUT, "снаружи: " + ", ".join(outside[:8]))
 
@@ -438,6 +466,18 @@ def validate(path):
         for part in rel.split("/")[:-1]:
             cur = cur + "/" + part
             expected_dirs.add(cur)
+    if service_map:
+        expected_dirs.add(SERVICES_PREFIX)
+    service_expected = set()
+    for svc_name, svc_files in service_map.items():
+        svc_root = f"{SERVICES_PREFIX}/{svc_name}"
+        expected_dirs.add(svc_root)
+        for rel in svc_files:
+            service_expected.add(f"{svc_root}/{rel}")
+            cur = svc_root
+            for part in rel.split("/")[:-1]:
+                cur = cur + "/" + part
+                expected_dirs.add(cur)
     check(shipped_dirs == expected_dirs, L_DIRS,
           f"нет: {sorted(expected_dirs - shipped_dirs)[:5]}; "
           f"лишние: {sorted(shipped_dirs - expected_dirs)[:5]}")
@@ -461,6 +501,45 @@ def validate(path):
             stale.append(rel)
     check(compared > 0 and not stale, L_CONTENT,
           f"сверено: {compared}; разошлось: {', '.join(stale[:5])}")
+
+    # ---- сервисы: usr/palm/services/<name>/ == services/<name>/ ----
+    service_shipped = {name for name in shipped_files
+                       if name.startswith(SERVICES_PREFIX + "/")}
+    check(service_shipped == service_expected, L_SERVICE_COMPOSITION,
+          f"нет в пакете: {sorted(service_expected - service_shipped)[:5]}; "
+          f"лишние: {sorted(service_shipped - service_expected)[:5]}")
+
+    service_stale = []
+    service_compared = 0
+    for svc_name, svc_files in service_map.items():
+        for rel in svc_files:
+            arcname = f"{SERVICES_PREFIX}/{svc_name}/{rel}"
+            bodies = [e[2] for e in file_entries if norm(e[0]) == arcname]
+            service_compared += 1
+            if not bodies:
+                service_stale.append(arcname + " (нет)")
+                continue
+            disk = os.path.join(ROOT, "services", svc_name, rel.replace("/", os.sep))
+            try:
+                with open(disk, "rb") as fh:
+                    if fh.read() != bodies[0]:
+                        service_stale.append(arcname)
+            except OSError:
+                service_stale.append(arcname)
+    check(service_compared == len(service_expected) and not service_stale,
+          L_SERVICE_CONTENT,
+          f"сверено: {service_compared}; разошлось: {', '.join(service_stale[:5])}")
+
+    data_modes = tar_modes(members, "data.tar.gz")
+    mode_problems = []
+    for svc_name, svc_files in service_map.items():
+        for rel in svc_files:
+            arcname = f"{SERVICES_PREFIX}/{svc_name}/{rel}"
+            want = 0o755 if rel.startswith(("bin/", "libexec/")) else 0o644
+            got = data_modes.get(arcname)
+            if got != want:
+                mode_problems.append(f"{arcname}: {oct(got) if got is not None else 'нет'} != {oct(want)}")
+    check(not mode_problems, L_SERVICE_MODE, "; ".join(mode_problems[:5]))
 
 
 # ---------------------------------------------------------------------------
@@ -625,6 +704,47 @@ def _builder_units(builder, tmp):
                 problems.append("симлинк принят")
             except SystemExit:
                 pass
+
+        # Режимы файлов сервиса: JS/JSON — 0644, будущие бинарники — 0755.
+        if builder.service_file_mode("main.js") != 0o644:
+            problems.append("service_file_mode(main.js) != 0644")
+        if builder.service_file_mode("lib/core.js") != 0o644:
+            problems.append("service_file_mode(lib/core.js) != 0644")
+        if builder.service_file_mode("bin/orbit-helper") != 0o755:
+            problems.append("service_file_mode(bin/...) != 0755")
+
+        # Дерево сервисов: корректный сервис находится, чужое имя отвергается.
+        svc_root_dir = os.path.join(tmp, "service-root")
+        good_svc = os.path.join(svc_root_dir, "services", "com.orbit.iptv.relay")
+        os.makedirs(good_svc, exist_ok=True)
+        with open(os.path.join(good_svc, "package.json"), "w", encoding="utf-8") as fh:
+            json.dump({"name": "com.orbit.iptv.relay", "main": "main.js"}, fh)
+        with open(os.path.join(good_svc, "services.json"), "w", encoding="utf-8") as fh:
+            json.dump({"id": "com.orbit.iptv.relay",
+                       "services": [{"name": "com.orbit.iptv.relay"}]}, fh)
+        with open(os.path.join(good_svc, "main.js"), "wb") as fh:
+            fh.write(b"// main\n")
+        builder.ROOT = svc_root_dir
+        found = builder.walk_service_files("com.orbit.iptv")
+        if found != {"com.orbit.iptv.relay": ["main.js", "package.json", "services.json"]}:
+            problems.append(f"walk_service_files вернул {found!r}")
+
+        bad_svc = os.path.join(svc_root_dir, "services", "org.other.relay")
+        os.makedirs(bad_svc, exist_ok=True)
+        for name, payload in (
+            ("package.json", {"name": "org.other.relay", "main": "main.js"}),
+            ("services.json", {"id": "org.other.relay",
+                               "services": [{"name": "org.other.relay"}]}),
+        ):
+            with open(os.path.join(bad_svc, name), "w", encoding="utf-8") as fh:
+                json.dump(payload, fh)
+        with open(os.path.join(bad_svc, "main.js"), "wb") as fh:
+            fh.write(b"// main\n")
+        try:
+            builder.walk_service_files("com.orbit.iptv")
+            problems.append("сервис с чужим именем принят")
+        except SystemExit:
+            pass
     finally:
         builder.ROOT = saved_root
 
@@ -847,6 +967,41 @@ def self_test():
         passed_all &= _run_case("устаревшее содержимое",
                                 write("stale.ipk", parts["control.tar.gz"], _retar(tampered)),
                                 (L_CONTENT,))
+
+        # 14-16. сервисы: состав, содержимое, режим файла
+        service_map = builder.walk_service_files(app_id)
+        if service_map:
+            svc_name = sorted(service_map)[0]
+            svc_rel = sorted(service_map[svc_name])[0]
+            svc_arc = f"{SERVICES_PREFIX}/{svc_name}/{svc_rel}"
+
+            no_service = [e for e in data_entries if norm(e[0]) != svc_arc]
+            passed_all &= _run_case("нет файла сервиса",
+                                    write("no-service.ipk", parts["control.tar.gz"],
+                                          _retar(no_service)),
+                                    (L_SERVICE_COMPOSITION,))
+
+            service_tampered = []
+            for name, body, mode in data_entries:
+                if norm(name) == svc_arc:
+                    body = b"// tampered service\n"
+                service_tampered.append((name, body, mode))
+            passed_all &= _run_case("устаревший файл сервиса",
+                                    write("stale-service.ipk", parts["control.tar.gz"],
+                                          _retar(service_tampered)),
+                                    (L_SERVICE_CONTENT,))
+
+            service_mode = []
+            for name, body, mode in data_entries:
+                if norm(name) == svc_arc:
+                    mode = 0o755
+                service_mode.append((name, body, mode))
+            passed_all &= _run_case("неверный режим файла сервиса",
+                                    write("mode-service.ipk", parts["control.tar.gz"],
+                                          _retar(service_mode)),
+                                    (L_SERVICE_MODE,))
+        else:
+            print("SELF-TEST SKIP: каталога services/ нет")
 
         passed_all &= _builder_units(builder, tmp)
         passed_all &= _ref_units()

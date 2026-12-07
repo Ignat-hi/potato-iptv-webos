@@ -635,7 +635,7 @@
   var stFailures = [];
   var stClock = null;
 
-  function check(ok, label, detail) {
+  function check(label, ok, detail) {
     stChecks += 1;
     if (ok) {
       stPassed += 1;
@@ -649,11 +649,11 @@
   function same(label, actual, expected) {
     var a = JSON.stringify(actual);
     var e = JSON.stringify(expected);
-    return check(a === e, label, 'expected ' + e + ', got ' + a);
+    return check(label, a === e, 'expected ' + e + ', got ' + a);
   }
 
   function truthy(label, value) {
-    return check(!!value, label, 'got ' + JSON.stringify(value));
+    return check(label, !!value, 'got ' + JSON.stringify(value));
   }
 
   function FakeClock(start) {
@@ -787,10 +787,10 @@
       'createDigits', 'setClock', 'setTimers'];
     var i;
     for (i = 0; i < methods.length; i += 1) {
-      check(typeof OrbitKeys[methods[i]] === 'function',
-        'OrbitKeys.' + methods[i] + ' is a function');
+      check('OrbitKeys.' + methods[i] + ' is a function',
+        typeof OrbitKeys[methods[i]] === 'function');
     }
-    check(typeof OrbitKeys.Nav === 'function', 'OrbitKeys.Nav is a constructor');
+    check('OrbitKeys.Nav is a constructor', typeof OrbitKeys.Nav === 'function');
     same('KEY.LEFT', OrbitKeys.KEY.LEFT, 37);
     same('KEY.UP', OrbitKeys.KEY.UP, 38);
     same('KEY.RIGHT', OrbitKeys.KEY.RIGHT, 39);
@@ -828,9 +828,9 @@
     truthy('461 is BACK', OrbitKeys.isBack(461));
     truthy('27 is BACK', OrbitKeys.isBack(27));
     truthy('8 is BACK', OrbitKeys.isBack(8));
-    check(!OrbitKeys.isBack(13), '13 is not BACK');
-    check(!OrbitKeys.isBack(37), '37 is not BACK');
-    check(!OrbitKeys.isBack(0), '0 is not BACK');
+    check('13 is not BACK', !OrbitKeys.isBack(13));
+    check('37 is not BACK', !OrbitKeys.isBack(37));
+    check('0 is not BACK', !OrbitKeys.isBack(0));
   }
 
   function testCounts() {

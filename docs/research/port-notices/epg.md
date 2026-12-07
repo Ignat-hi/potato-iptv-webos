@@ -86,14 +86,21 @@ limitations under the License.
 Full Apache License 2.0 text: `licenses/Apache-2.0.txt` (already shipped in the
 `.ipk`).
 
+## Cache integration (local code, no upstream copy)
+
+`js/epglive.js` was extended in a second patch (not ported code): cache schema
+v2 stores the rich fields as optional trailing elements
+(`[channel, start, stop, title, subTitle, episode, flags]`, flags
+`1=new, 2=live, 4=premiere, 8=repeat`), stores the source offset as `o`, and
+folds `offsetMinutes` into the cache key. Schema-v1 caches are rejected and
+their `orbit.epg.v1.*` keys are swept together with the new
+`orbit.epg.v2.*` ones. The existing window filter and
+`MAX_CACHE_PROGRAMMES` cap are unchanged.
+
 ## Follow-up for the integration step
 
 `THIRD_PARTY_NOTICES.md` still lists TiviBro under “MIT — только изучение, код
 не копировался” and does not mention `src/utils/epg-offset.ts` /
 `epg-service.ts` for `js/epg.js`. That file is outside this lane's edit scope;
 the integration step must move TiviBro to the ported-code section, add the
-offset sources to the lennylxx entry, and cite this notice. The EPG cache
-serializer in `js/epglive.js` (short v1 arrays `[channel, start, stop, title]`)
-also still drops the new fields and keys the cache by URL only; caching the
-rich fields and adding the offset to the cache key is a separate `epglive`
-increment.
+offset sources to the lennylxx entry, and cite this notice.

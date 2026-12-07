@@ -257,7 +257,6 @@ function checkLayouts(osk) {
 function checkState(osk) {
   var L = osk.layouts;
   var s;
-  var t;
   var event;
   var num;
 
