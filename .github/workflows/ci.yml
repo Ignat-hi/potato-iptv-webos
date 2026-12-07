@@ -1,0 +1,184 @@
+# CI: полный тестовый набор на каждый push и pull request,
+# авторелиз .ipk при push в main (версия берётся из appinfo.json).
+#
+# Артефакт test-задания — тот же .ipk, который проходит test_ipk.py
+# (ar + control + data, байты сверены с деревом). Релиз собирается
+# заново из того же коммита; релиз с уже существующей версией не
+# создаётся повторно, пока не запущено вручную с force_release.
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      force_release:
+        description: Перезалить IPK в существующий релиз этой версии
+        type: boolean
+        default: false
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Тесты и сборка
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: jsdom
+        run: npm install --prefix "$RUNNER_TEMP/jsdom" jsdom@31.0.1 --no-audit --no-fund
+
+      - name: Модульные наборы (baseline + саботаж)
+        run: |
+          set -euo pipefail
+          node tests/playlist.test.js ./js/playlist.js --self-test
+          node tests/epg.test.js ./js/epg.js --self-test
+          node tests/catchup.test.js ./js/catchup.js --self-test
+          node tests/epglive.test.js ./js/epglive.js ./js/epg.js --self-test
+          node tests/guide.test.js ./js/guide.js --self-test
+          node tests/xtream.test.js ./js/xtream.js --self-test
+          node tests/search.test.js ./js/search.js --self-test
+          node tests/favorites.test.js ./js/favorites.js --self-test
+          node tests/reminders.test.js ./js/reminders.js --self-test
+          node tests/companion.test.js --self-test
+          node tests/luna.test.js ./js/luna.js --self-test
+          node tests/remote.test.js ./js/remote.js --self-test
+
+      - name: DOM и интеграция (jsdom)
+        run: |
+          set -euo pipefail
+          node tests/dom.smoke.js "$RUNNER_TEMP/jsdom/node_modules/jsdom" --self-test
+          node tests/app-integration.test.js "$RUNNER_TEMP/jsdom/node_modules/jsdom" --self-test
+
+      - name: Сборка IPK и проверка пакета
+        run: |
+          set -euo pipefail
+          VERSION=$(python3 -c "import json; print(json.load(open('appinfo.json'))['version'])")
+          python3 tools/build_ipk.py --out "$RUNNER_TEMP/build"
+          IPK="$RUNNER_TEMP/build/com.orbit.iptv_${VERSION}_all.ipk"
+          python3 -I tests/test_ipk.py "$IPK" --self-test
+          python3 tools/build_ipk.py --list > /dev/null
+          echo "--- артефакт ---"
+          ls -l "$IPK"
+          sha256sum "$IPK"
+          md5sum "$IPK"
+
+      - name: Загрузить IPK артефактом
+        uses: actions/upload-artifact@v4
+        with:
+          name: potato-iptv-${{ github.sha }}
+          path: ${{ runner.temp }}/build/*.ipk
+          if-no-files-found: error
+
+  release:
+    name: Авторелиз
+    needs: test
+    if: >
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout (с тегами для changelog)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Сборка IPK
+        run: |
+          set -euo pipefail
+          python3 tools/build_ipk.py --out dist
+
+      - name: Есть ли уже такой релиз
+        id: rel
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          VERSION=$(python3 -c "import json; print(json.load(open('appinfo.json'))['version'])")
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          if gh release view "v$VERSION" > /dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "Релиз v$VERSION уже существует"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "Релиза v$VERSION ещё нет"
+          fi
+
+      - name: Перезалить IPK в существующий релиз
+        if: steps.rel.outputs.exists == 'true' && inputs.force_release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release upload "v${{ steps.rel.outputs.version }}" \
+            "dist/com.orbit.iptv_${{ steps.rel.outputs.version }}_all.ipk" --clobber
+
+      - name: Опубликовать релиз
+        if: steps.rel.outputs.exists == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          VERSION='${{ steps.rel.outputs.version }}'
+          IPK="dist/com.orbit.iptv_${VERSION}_all.ipk"
+          NAME=$(basename "$IPK")
+          SHA256=$(sha256sum "$IPK" | cut -d' ' -f1)
+          MD5=$(md5sum "$IPK" | cut -d' ' -f1)
+          SIZE=$(stat -c %s "$IPK")
+          URL="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/v$VERSION/$NAME"
+          PREV=$(git describe --tags --abbrev=0 2>/dev/null || true)
+          {
+            echo "## Potato IPTV v$VERSION"
+            echo
+            echo "Сборка из коммита \`${GITHUB_SHA:0:7}\`."
+            echo
+            echo "| файл | размер | sha256 | md5 |"
+            echo "|---|---|---|---|"
+            echo "| $NAME | $SIZE байт | \`$SHA256\` | \`$MD5\` |"
+            echo
+            echo "### Установка"
+            echo '```bash'
+            echo "ares-install --device webos $NAME"
+            echo '```'
+            echo
+            echo "Homebrew Channel:"
+            echo '```json'
+            echo "{\"ipkUrl\": \"$URL\", \"ipkHash\": \"$SHA256\"}"
+            echo '```'
+            echo
+            echo "### Изменения"
+            if [ -n "$PREV" ]; then
+              git log --pretty='- %s (%h)' "$PREV..HEAD"
+            else
+              git log --pretty='- %s (%h)' -n 20
+            fi
+          } > "$RUNNER_TEMP/notes.md"
+          gh release create "v$VERSION" "$IPK" \
+            --title "Potato IPTV v$VERSION" \
+            --notes-file "$RUNNER_TEMP/notes.md" \
+            --target "$GITHUB_SHA"
