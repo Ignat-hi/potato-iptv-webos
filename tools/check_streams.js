@@ -89,6 +89,9 @@ function parseArgs(argv) {
     allowPrivate: false,
     help: false,
   };
+  /* readValue is intentionally per-iteration: it closes over this
+     iteration's `value` and advances the shared `i` lazily. */
+  /* jshint -W083 */
   for (let i = 0; i < argv.length; i += 1) {
     let arg = argv[i];
     let value = null;

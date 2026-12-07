@@ -225,7 +225,7 @@ Apache-2.0 с пометкой об изменениях, полный текс�
 | Ограничение | Решение |
 |---|---|
 | Только ES5 (Chromium 38): нет `fetch`, `Promise`, `class`, `let/const`, шаблонных строк | XHR, колбэки, `var`; парсеры — чистые функции; проверка сканером (как в README) |
-| Нативный HLS; MSE-черновики старые, hls.js опасен | Только `<video>` + media-плейлисты (уже так); никаких MSE-движков |
+| Нативный HLS не тянет некоторые CDN (НТВ: stall без error) | Обычные каналы — `<video>` + media-плейлисты. Для НТВ — единственный MSE-путь: вендорный hls.js 0.14.17 (ES5-UMD) + `js/mseplayer.js`, lazy-load, проверено на телевизоре |
 | XMLTV бывает 10–50 МБ | Разбор с окном и `limit`; не хранить сырой XML; кеш только отфильтрованного окна |
 | `.xml.gz` не распаковывается XHR | Просить `.xml`; иначе — компаньон-прокси (этап 6) или JS-inflate (дорого) |
 | `localStorage` ~5 МБ | Хранить окно программ, не весь EPG; версия кеша и TTL |
@@ -258,10 +258,12 @@ Apache-2.0 с пометкой об изменениях, полный текс�
 11. `node tests/luna.test.js ./js/luna.js --self-test` — 72 проверки, 9 мутаций.
 12. `node tests/remote.test.js ./js/remote.js --self-test` — 43 проверки,
     7 мутаций.
-13. `node tests/dom.smoke.js <jsdom>` — 274 проверки живого DOM, 11 мутаций.
-14. `python tools/build_ipk.py` — сборка; `python -I tests/test_ipk.py --self-test` —
+13. `node tests/mseplayer.test.js ./js/mseplayer.js --self-test` — 170 проверок
+    MSE-движка (hls.js/MediaSource/video подменены), 14 мутаций.
+14. `node tests/dom.smoke.js <jsdom>` — 370 проверок живого DOM, 15 мутаций.
+15. `python tools/build_ipk.py` — сборка; `python -I tests/test_ipk.py --self-test` —
     23 проверки состава/раскладки/байтов пакета + 23 саботаж-мутации.
-15. `node tools/check_streams.js` — живая проверка потоков (по сети).
+16. `node tools/check_streams.js` — живая проверка потоков (по сети).
 
 Правило проекта: каждый новый тест обязан падать при саботаже; «зелёный тест,
 который ничего не проверяет» считается дефектом.

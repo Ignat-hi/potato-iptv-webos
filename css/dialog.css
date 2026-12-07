@@ -1,0 +1,237 @@
+/*
+ * MIT License
+ *
+ * Copyright (c) 2017 HbbTV Association
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ *
+ * ---------------------------------------------------------------------------
+ * css/dialog.css — Orbit IPTV: скин модального диалога (#dialog).
+ * Target: LG webOS 3.0 (Chromium 38): без grid, CSS-переменных, flex-gap.
+ *
+ * Происхождение: порт src/dialog.css из HbbTV-Association/ReferenceApplication
+ * (master @ af21ed24a20b1d221623c109d087ceae6057cc78, MIT License).
+ * Файл ИЗМЕНЁН относительно оригинала: геометрия пересчитана с 1280×720 на
+ * 1920×1080 (коэффициент 1.5); палитра и шрифты заменены токенами проекта
+ * (peat/flesh/sprout/husk); противоречивые метрики заголовка 54px/40px
+ * нормализованы; логотип и часы удалены; стрелки прокрутки перерисованы
+ * CSS-треугольниками справа; вариант basicInfoDialog не портирован.
+ * Подробности: docs/research/port-notices/dialog.md.
+ *
+ * Разметку создаёт js/dialog.js:
+ *   #dialog > .dialogControls
+ *     > .dialogTitle + .dialogText + .dialogViewport
+ *       > #dialog_up_arrow + #dialogWrapper > #dialogButtons
+ *         > .dialogButton > .dialogLabel + .checkmark
+ *       > #dialog_down_arrow
+ */
+
+#dialog,
+#dialog * {
+  box-sizing: border-box;
+}
+
+#dialog {
+  display: none;
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1920px;
+  height: 1080px;
+  z-index: 4000;
+  background: rgba(0, 0, 0, 0.78);
+  text-align: center;
+  font-family: "LG Smart UI", "Roboto", "Helvetica Neue", Arial, sans-serif;
+}
+
+#dialog.show {
+  display: block;
+}
+
+/* Панель 1080px собрана под сетку 1920×1080; вертикально центрируется
+   transform'ом, высота следует за содержимым (длинный список кнопок
+   скроллится внутри .dialogViewport, поэтому панель не вылезает за 1080px). */
+#dialog .dialogControls {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 1080px;
+  margin-left: -540px;
+  -webkit-transform: translateY(-50%);
+  transform: translateY(-50%);
+  padding: 52px 90px 56px;
+  background: #F2E5CC;
+  border-top: 8px solid #C89BF0;
+  border-radius: 6px;
+  box-shadow: 12px 12px 0 rgba(0, 0, 0, 0.55);
+  text-align: center;
+}
+
+#dialog .dialogTitle {
+  margin: 0 0 18px;
+  font-family: "Potato Display", "LG Smart UI", "Roboto", Arial, sans-serif;
+  font-size: 54px;
+  line-height: 64px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: #171009;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#dialog .dialogTitle:empty {
+  display: none;
+}
+
+#dialog .dialogText {
+  margin: 0 0 30px;
+  font-size: 30px;
+  line-height: 42px;
+  letter-spacing: 0.02em;
+  color: #6B5A44;
+  text-align: center;
+  max-height: 126px; /* три строки */
+  overflow: hidden;
+}
+
+#dialog .dialogText:empty {
+  display: none;
+}
+
+/* 420px = 5 × (69px кнопка + 15px зазор) при 1920×1080. */
+#dialog .dialogViewport {
+  position: relative;
+  height: 420px;
+  text-align: center;
+}
+
+#dialog .wrapper {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+#dialog #dialogButtons {
+  display: block;
+  width: 100%;
+}
+
+/* Кнопка: 69px = 46px × 1.5; 720px — колонка кнопок внутри панели. */
+#dialog .dialogButton {
+  position: relative;
+  display: block;
+  width: 720px;
+  height: 69px;
+  margin: 0 auto 15px;
+  padding: 0 84px 0 30px;
+  background: #171009;
+  color: #F2E5CC;
+  font-family: "Potato Display", "LG Smart UI", "Roboto", Arial, sans-serif;
+  font-size: 36px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  line-height: 69px;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  border: 0;
+  border-radius: 4px;
+  -webkit-transition: background-color 140ms linear, color 140ms linear;
+  transition: background-color 140ms linear, color 140ms linear;
+}
+
+#dialog .dialogButton.is-focused {
+  background: #C89BF0;
+  color: #171009;
+  box-shadow: 4px 4px 0 #171009;
+}
+
+#dialog .dialogLabel {
+  display: block;
+  width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* Отметка: пустой квадрат; is-checked рисует галочку псевдоэлементом,
+   чтобы не зависеть от глифа шрифта. */
+#dialog .checkmark {
+  position: absolute;
+  right: 24px;
+  top: 18px;
+  width: 32px;
+  height: 32px;
+  border: 3px solid rgba(242, 229, 204, 0.45);
+  border-radius: 4px;
+}
+
+#dialog .dialogButton.is-focused .checkmark {
+  border-color: #171009;
+}
+
+#dialog .dialogButton.is-checked .checkmark {
+  background: #C89BF0;
+  border-color: #171009;
+}
+
+#dialog .dialogButton.is-focused.is-checked .checkmark {
+  background: #F2E5CC;
+}
+
+#dialog .dialogButton.is-checked .checkmark:after {
+  content: "";
+  position: absolute;
+  left: 9px;
+  top: 3px;
+  width: 9px;
+  height: 18px;
+  border-right: 4px solid #171009;
+  border-bottom: 4px solid #171009;
+  -webkit-transform: rotate(45deg);
+  transform: rotate(45deg);
+}
+
+/* Стрелки прокрутки: CSS-треугольники у правого края списка. */
+#dialog .dialog_arrow {
+  position: absolute;
+  right: 24px;
+  z-index: 2;
+  width: 0;
+  height: 0;
+  border-left: 18px solid transparent;
+  border-right: 18px solid transparent;
+}
+
+#dialog #dialog_up_arrow {
+  top: 8px;
+  border-bottom: 22px solid #171009;
+}
+
+#dialog #dialog_down_arrow {
+  bottom: 8px;
+  border-top: 22px solid #171009;
+}
+
+#dialog .dialog_arrow.hide {
+  visibility: hidden;
+}

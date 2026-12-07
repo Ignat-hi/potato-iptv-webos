@@ -127,6 +127,7 @@ function normalizeHost(value) {
 }
 
 function toAsciiHost(host) {
+  /* eslint-disable-next-line no-control-regex -- binary-IDN guard */
   if (/^[\x00-\x7f]*$/.test(host)) { return host; }
   try {
     return new URL('http://' + host + '/').hostname;
@@ -372,7 +373,7 @@ function corsHeaders(origin) {
     'Access-Control-Expose-Headers': 'Content-Type, Content-Length, Last-Modified, ETag, X-Companion-Cache',
     'Access-Control-Max-Age': '600'
   };
-  if (origin !== '*') { headers['Vary'] = 'Origin'; }
+  if (origin !== '*') { headers.Vary = 'Origin'; }
   return headers;
 }
 

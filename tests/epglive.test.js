@@ -191,9 +191,6 @@ var T1030 = Date.UTC(2026, 10, 29, 10, 30, 0);
 var T1100 = Date.UTC(2026, 10, 29, 11, 0, 0);
 var T1130 = Date.UTC(2026, 10, 29, 11, 30, 0);
 var T1230 = Date.UTC(2026, 10, 29, 12, 30, 0);
-var T1330 = Date.UTC(2026, 10, 29, 13, 30, 0);
-var T1500 = Date.UTC(2026, 10, 29, 15, 0, 0);
-var T1600 = Date.UTC(2026, 10, 29, 16, 0, 0);
 
 var XMLTV = [
   '<?xml version="1.0" encoding="UTF-8"?>',
@@ -659,8 +656,7 @@ function runSuite(loaded, bare, source) {
     now: function () { return NOW; },
     ttlMs: H
   });
-  var resetFirst = null;
-  resetController.refresh(function (r) { resetFirst = r; });
+  resetController.refresh(function () {});
   same('error: last failure recorded', resetController.status().error, 'net-down');
   resetStorage.setItem(live.cacheKey(CACHE_URL),
     live.serialize(parsed, { savedAt: NOW }));
@@ -773,8 +769,7 @@ function runSuite(loaded, bare, source) {
     windowBeforeMs: 2 * H,
     windowAfterMs: 2 * H
   });
-  var htmlFirst = null;
-  htmlController.refresh(function (r) { htmlFirst = r; });
+  htmlController.refresh(function () {});
   htmlMode = true;
   var htmlSecond = null;
   htmlController.refresh(function (r) { htmlSecond = r; });
@@ -1355,8 +1350,7 @@ function runSuite(loaded, bare, source) {
     windowBeforeMs: 2 * H,
     windowAfterMs: 2 * H
   });
-  var clearFirst = null;
-  clearController.refresh(function (r) { clearFirst = r; });
+  clearController.refresh(function () {});
   var clearKey = live.cacheKey(CACHE_URL);
   truthy('clearCache: cache exists before clear',
     typeof clearStorage.getItem(clearKey) === 'string');

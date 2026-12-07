@@ -101,7 +101,7 @@
 (function (root) {
   'use strict';
 
-  var SCHEME_PATTERN = /^([A-Za-z][A-Za-z0-9+.\-]*):\/\//;
+  var SCHEME_PATTERN = /^([A-Za-z][A-Za-z0-9+.-]*):\/\//;
   /* Схемы без '//', которые нельзя принять за user:pass@host. Список, а не
      любое слово с двоеточием: 'bob:pw@example.com' — документированная форма. */
   var FORBIDDEN_SCHEME_PATTERN =
@@ -172,7 +172,7 @@
     var text = toText(value).replace(/[\s]+/g, '');
     var index;
     var character;
-    if (!text || !/^[A-Za-z0-9+\/]*={0,2}$/.test(text)) {
+    if (!text || !/^[A-Za-z0-9+/]*={0,2}$/.test(text)) {
       return null;
     }
     var padAt = text.indexOf('=');
@@ -404,7 +404,7 @@
     if (!host) {
       return null;
     }
-    if (/[\/\\?#@\[\]\s]/.test(host)) {
+    if (/[/\\?#@[\]\s]/.test(host)) {
       return null;
     }
     if (host.indexOf(':') >= 0 && !/^[0-9a-f:.]+$/.test(host)) {
@@ -500,7 +500,7 @@
       protocol = 'http';
     }
     var host = trimText(creds.host).toLowerCase();
-    if (!host || /[\/\\?#@\s]/.test(host)) {
+    if (!host || /[/\\?#@\s]/.test(host)) {
       return '';
     }
     var shown = host;

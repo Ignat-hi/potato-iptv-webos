@@ -82,7 +82,7 @@
   }
 
   function safeColor(v) {
-    return (typeof v === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(v)) ? v : '#141414';
+    return (typeof v === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(v)) ? v : '#171009';
   }
 
   /* ------------------------------------------------------------
@@ -211,6 +211,9 @@
   var EPGLIVE = null;
   var GUIDE = null;
   var XT_CREDS = null;
+  /* Контроллер MSE-плеера (js/mseplayer.js). Создаётся при первом
+     MSE-канале и переиспользуется между включениями. */
+  var MSE = null;
 
   var Z = {
     header: [], player: [], quality: [],
@@ -313,6 +316,9 @@
       timeshift: typeof src.timeshift === 'string' ? src.timeshift : '',
       userAgent: typeof src.userAgent === 'string' ? src.userAgent : '',
       referrer: typeof src.referrer === 'string' ? src.referrer : '',
+      /* 'mse' — поток играет hls.js поверх MediaSource, а не нативный
+         <video src>; пусто — обычный нативный HLS-путь. */
+      engine: typeof src.engine === 'string' ? src.engine : '',
       xtream: (src.xtream && typeof src.xtream === 'object') ? src.xtream : null
     };
   }
@@ -442,12 +448,15 @@
         inner.appendChild(star);
       }
 
+      /* номер живёт на «корешке» билета — отдельной полосе под логотипом;
+         внутрь .card-in его не кладём: там overflow: hidden и место
+         зарезервировано под логотип/название канала */
       num = document.createElement('div');
       num.className = 'card-num';
       num.textContent = pad2(ch.num);
-      inner.appendChild(num);
 
       card.appendChild(inner);
+      card.appendChild(num);
       rail.appendChild(card);
     }
 
@@ -915,12 +924,14 @@
   function playCurrent(keepTime) {
     var ch = currentChannel();
     if (!ch) {
+      stopMse();
       showError('нет канала в списке');
       return;
     }
 
     var res = resolveUrl(ch, S.quality);
     if (!res || !res.url) {
+      stopMse();
       setSpinner(false);
       showError('у канала не задан поток');
       updateBanner(ch, S.quality);
@@ -928,7 +939,13 @@
     }
 
     S.attempt = 0;
-    loadUrl(res.url, keepTime ? currentTime() : 0);
+    if (!S.override && isMseChannel(ch)) {
+      /* hls.js кормит MediaSource сам; keepTime для live модуль
+         игнорирует — новый MediaSource начинает новую шкалу времени. */
+      playMse(res.url, keepTime ? currentTime() : 0);
+    } else {
+      loadUrl(res.url, keepTime ? currentTime() : 0);
+    }
     /* res.quality может быть 0 (AUTO) — не подменяем его предпочтением. */
     updateBanner(ch, res.quality || S.quality);
     updateHeader(ch, res.quality);
@@ -937,6 +954,10 @@
   function loadUrl(url, seekTo) {
     var v = videoEl();
     if (!v) { return; }
+
+    /* Нативный путь: живой MSE-инстанс обязан умереть, иначе hls.js
+       и <video src> будут драться за один медиаэлемент. */
+    stopMse();
 
     hideError();
     setSpinner(true);
@@ -974,6 +995,105 @@
     S.loading = true;
     markPlayButton();
     armWatchdog();
+  }
+
+  /* ------------------------------------------------------------
+     MSE-каналы: hls.js поверх MediaSource (js/mseplayer.js)
+     ------------------------------------------------------------ */
+
+  function mseApi() {
+    return hasFn(window.OrbitMsePlayer, 'create') ? window.OrbitMsePlayer : null;
+  }
+
+  function isMseChannel(ch) {
+    var api = mseApi();
+    if (api && typeof api.handles === 'function') { return api.handles(ch); }
+    return !!(ch && ch.engine === 'mse');
+  }
+
+  /* Ошибки hls.js раскладываем по уже существующему UX:
+     fatal сети/медиа — в очередь резервов и карточку «Сигнал потерян»;
+     отсутствие движка/MSE — сразу карточка с настоящей причиной. */
+  function mseHooks() {
+    return {
+      onFatal: function (info) {
+        note('mse fatal: ' + ((info && (info.details || info.type)) || ''));
+        if (info && (info.type === 'engine' || info.type === 'unsupported')) {
+          showError(info.message || 'MSE-движок недоступен');
+          return;
+        }
+        onMediaFail();
+      },
+      onNonFatal: function (info) {
+        note('mse: ' + ((info && (info.details || info.type)) || ''));
+      },
+      onRecover: function (info) {
+        if (info && info.kind === 'network') { toast('Восстанавливаем поток…'); }
+      },
+      onPlayRejected: function (info) {
+        note('mse play: ' + ((info && info.details) || ''));
+      }
+    };
+  }
+
+  /* Один контроллер на приложение: смена канала/качества зовёт
+     play() заново, а не плодит hls-инстансы. */
+  function mseInstance() {
+    if (MSE) { return MSE; }
+    var api = mseApi();
+    var v = videoEl();
+    if (!api || !v) { return null; }
+    MSE = api.create(v, mseHooks());
+    return MSE;
+  }
+
+  function stopMse() {
+    if (!MSE) { return; }
+    try { MSE.destroy(); } catch (e) { note(e); }
+  }
+
+  function playMse(url, seekTo) {
+    var api = mseApi();
+    if (!api) {
+      showError('js/mseplayer.js не загружен');
+      return;
+    }
+    if (typeof api.supported === 'function' && !api.supported()) {
+      showError('MSE недоступен на этом ТВ');
+      return;
+    }
+    var player = mseInstance();
+    if (!player) {
+      showError('MSE-движок недоступен');
+      return;
+    }
+
+    hideError();
+    setSpinner(true);
+    clearStallWatch();
+    S.failing = false;
+    S.failUrl = '';
+    /* Seek применяет сам модуль после MANIFEST_PARSED: у live-потока
+       duration === Infinity, и старый currentTime в новый MediaSource
+       не переносится — эфир продолжаем с края. */
+    S.pendingSeek = 0;
+    S.paused = false;
+    S.playing = false;
+    S.loading = true;
+    markPlayButton();
+    armWatchdog();
+
+    var v = videoEl();
+    if (v) {
+      try { v.muted = S.muted; } catch (e) { note(e); }
+      /* Старый нативный поток не должен звучать поверх НТВ, пока
+         hls.js грузит плейлист и прикрепляет MediaSource. */
+      try { v.pause(); } catch (e2) { note(e2); }
+    }
+
+    player.play(url, {
+      startTime: (typeof seekTo === 'number' && isFinite(seekTo) && seekTo > 0) ? seekTo : 0
+    });
   }
 
   /* Сторож первого кадра.
@@ -1183,9 +1303,12 @@
     /* без user:pass@: Xtream/M3U-адреса несут креды, их нельзя печатать
        на телевизоре */
     var host = url.replace(/^[a-z]+:\/\//i, '').split('/')[0].replace(/^[^@/]*@/, '');
+    /* У MSE в src лежит blob:, печатать его бессмысленно — честно
+       показываем, что поток ведёт hls.js, а не нативный HLS. */
+    var mseOn = !!(MSE && hasFn(MSE, 'active') && MSE.active());
     var parts = [];
     parts.push(code ? (MEDIA_ERR[code] || ('ERR ' + code)) : 'код ошибки не выставлен');
-    parts.push(host || 'URL не задан');
+    parts.push(mseOn ? 'MSE/hls.js' : (host || 'URL не задан'));
     parts.push('rs=' + v.readyState + ' ns=' + v.networkState);
     return parts.join(' · ');
   }
@@ -1857,7 +1980,7 @@
         name: e.name || ('Канал ' + (S.channels.length + 1)),
         group: e.group || '',
         logo: e.logo || '',
-        background: '#141414',
+        background: '#171009',
         streams: streams,
         mp4: '',
         tvgId: e.tvgId || '',

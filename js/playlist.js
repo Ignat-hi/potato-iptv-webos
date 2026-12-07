@@ -97,7 +97,7 @@
   var URL_PATTERN = /^(?:https?|rtmpe?|rtsp|udp|rtp|mmsh?|icy|plugin|file):/i;
   var MP4_PATTERN = /\.mp4(?:[?#]|$)/i;
   var QUALITY_HINT = /(?:^|[^0-9])(1080|720|480)(?:[^0-9]|$)/;
-  var ATTRIBUTE_KEY_CHAR = /[A-Za-z0-9_.\-]/;
+  var ATTRIBUTE_KEY_CHAR = /[A-Za-z0-9_.-]/;
   var SPACE_CHAR = /\s/;
 
   function hasOwn(object, key) {
@@ -358,7 +358,7 @@
     var parts = splitExtinf(body);
     var attributes = parseAttributes(parts.attributes);
     var title = trimText(parts.title);
-    var catchup = attributes['catchup'];
+    var catchup = attributes.catchup;
     if (catchup === undefined || catchup === '') {
       catchup = attributes['catchup-type'];
     }
@@ -381,7 +381,7 @@
       catchupEnable: normalizeCatchup(attributes['catchup-enable']),
       catchupTime: toCount(attributes['catchup-time']),
       catchupCorrection: toCorrectionMinutes(attributes['catchup-correction']),
-      timeshift: trimText(attributes['timeshift'])
+      timeshift: trimText(attributes.timeshift)
     };
   }
 

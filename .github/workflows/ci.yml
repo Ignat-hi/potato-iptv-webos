@@ -42,6 +42,20 @@ jobs:
         with:
           python-version: '3.13'
 
+      - name: Линтеры (установка)
+        run: |
+          set -euo pipefail
+          npm install --prefix "$RUNNER_TEMP/lint" eslint@8.57.1 jshint@2.13.6 --no-audit --no-fund
+          python -m pip install --disable-pip-version-check ruff==0.17.6 pylint==4.1.5
+
+      - name: Линт-гейт (ESLint, JSHint, Ruff, Pylint)
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/lint/node_modules/.bin/eslint" . --max-warnings 0
+          "$RUNNER_TEMP/lint/node_modules/.bin/jshint" js tests tools
+          python -m ruff check .
+          python -m pylint --rcfile=pylintrc tools/*.py tests/*.py
+
       - name: jsdom
         run: npm install --prefix "$RUNNER_TEMP/jsdom" jsdom@31.0.1 --no-audit --no-fund
 
@@ -59,6 +73,7 @@ jobs:
           node tests/companion.test.js --self-test
           node tests/luna.test.js ./js/luna.js --self-test
           node tests/remote.test.js ./js/remote.js --self-test
+          node tests/mseplayer.test.js ./js/mseplayer.js --self-test
 
       - name: DOM и интеграция (jsdom)
         run: |

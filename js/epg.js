@@ -17,8 +17,18 @@
  * Portions of this file are an ES5 translation, modified for this project, of
  * helper functions from lennylxx/webos-iptv-player/src/parsers/xmltv-parser.ts
  * (Apache-2.0): isSpace, decodeEntities, readDigits, daysInMonth,
- * parseTimestamp. The rest of the file is original Potato IPTV code.
- * Full license text: licenses/Apache-2.0.txt; see THIRD_PARTY_NOTICES.md.
+ * parseTimestamp.
+ *
+ * Portions are also an ES5 translation, modified for this project, of:
+ *   - ohmybahgosh/TiviBro/app/js/epg.js (MIT, Copyright (c) 2026 OhMyBahGosh):
+ *     progFlag (rich programme flags, lines 77-103), ts()/unesc() (459-472)
+ *     and withSub() (474-489);
+ *   - lennylxx/webos-iptv-player/src/utils/epg-offset.ts and
+ *     src/services/epg-service.ts (Apache-2.0, Copyright 2026 lennylxx):
+ *     the offset label and the per-source time offset applied to start/stop.
+ * The rest of the file is original Potato IPTV code.
+ * Full license texts: licenses/Apache-2.0.txt; the MIT notice and the exact
+ * upstream SHAs: docs/research/port-notices/epg.md. See THIRD_PARTY_NOTICES.md.
  */
 
 /*
@@ -47,7 +57,17 @@
  *                       anchor остаётся всегда. Без anchor лимит считается по
  *                       всему окну, как раньше;
  *         lang        — предпочитаемый язык <title>/<desc> (например 'ru');
- *                       сравниваются основные подтеги: 'ru' == 'ru-RU'.
+ *                       сравниваются основные подтеги: 'ru' == 'ru-RU';
+ *         offsetMinutes — сдвиг времени источника в минутах (плюс — позже,
+ *                       минус — раньше). Прибавляется к start/stop после
+ *                       parseXmltvDate() и до фильтра по окну и perChannel,
+ *                       чтобы «сейчас/далее» жили в реальном времени;
+ *         sourceUrl   — адрес источника; если offsetMinutes не задан, сдвиг
+ *                       берётся из options.offsets[sourceUrl] или из карты
+ *                       setSourceOffset();
+ *         offsets     — карта { 'адрес источника': минуты }.
+ *       Программа получает rich-поля subTitle, episode, isNew, isLive,
+ *       isPremiere, isRepeat (порт TiviBro progFlag/withSub).
  *       Ничего не бросает: на мусоре возвращает пустые массивы.
  *       Программа без stop (прямой эфир) получает stop = start.
  *
@@ -66,6 +86,13 @@
  *
  *   programmesFor(programmes, channelId) -> копия списка канала по времени.
  *
+ *   setSourceOffset(url, minutes) / sourceOffset(url) / clearSourceOffsets()
+ *       Небольшая карта «источник -> сдвиг в минутах» в памяти. parseXmltv
+ *       читает её, когда передан sourceUrl и нет явного offsetMinutes.
+ *
+ *   formatOffset(minutes) -> '+2 ч' | '-30 мин' | '0'
+ *       Подпись сдвига для настроек.
+ *
  *   decodeEntities(text) — &amp; &lt; &gt; &quot; &apos; и числовые ссылки
  *       (&#1053; и &#x41F;), включая суррогатные пары.
  *
@@ -81,6 +108,23 @@
   var ENTITY_PATTERN = /&(#x[0-9a-fA-F]+|#[0-9]+|amp|lt|gt|quot|apos);/gi;
   var CDATA_OPEN = '<![CDATA[';
   var CDATA_CLOSE = ']]>';
+
+  /* TiviBro withSub(): a game's sides in the sub-title ("A at B") are worth
+     merging only when the title names a sport and the sub-title looks like a
+     fixture, not a synopsis. */
+  var GAME_TITLE_PATTERN = /football|basketball|hockey|baseball|soccer|\bncaa|\bnfl\b|\bnba\b|\bnhl\b|\bmlb\b|\bmls\b/i;
+  var GAME_SUBTITLE_PATTERN = /\s(?:at|vs\.?|v\.?|versus)\s|@/i;
+  var NS_PART_PATTERN = /^(\d+)/;
+  var ONSHOWN_EPISODE_PATTERN = /S\s*(\d{1,4})\s*[.:-]?\s*E\s*(\d{1,5})/i;
+  var PLAIN_EPISODE_PATTERN = /^(?:E|Ep\.?\s*)?(\d{1,5})$/i;
+  var NEW_PATTERN = /<new\b/i;
+  var LIVE_PATTERN = /<live\b/i;
+  var PREMIERE_PATTERN = /<premiere\b/i;
+  var PREVIOUSLY_SHOWN_PATTERN = /<previously-shown\b/i;
+
+  /* Источник -> сдвиг в минутах; ключи с '#' — чтобы '__proto__' из адреса
+     оставался обычным ключом, как в channelIds. */
+  var sourceOffsets = {};
 
   /* 'ru-RU' и 'ru_RU' совпадают с предпочтительным основным подтегом 'ru'. */
   function primaryLang(value) {
@@ -157,6 +201,77 @@
 
   function trimText(value) {
     return toText(value).replace(/^[\s\uFEFF\u00A0]+|[\s\uFEFF\u00A0]+$/g, '');
+  }
+
+  /* \u0421\u0434\u0432\u0438\u0433 \u2014 \u0446\u0435\u043B\u044B\u0435 \u043C\u0438\u043D\u0443\u0442\u044B: \u043D\u0430\u0441\u0442\u0440\u043E\u0439\u043A\u0438 \u0448\u0430\u0433\u0430\u044E\u0442 \u043F\u043E 30 \u043C\u0438\u043D\u0443\u0442, \u0430 \u0434\u0440\u043E\u0431\u043D\u044B\u0439 \u0441\u0434\u0432\u0438\u0433
+     \u0441\u0434\u0435\u043B\u0430\u043B \u0431\u044B \u043A\u043B\u044E\u0447 \u043A\u0435\u0448\u0430 \u0438 \u043F\u043E\u0434\u043F\u0438\u0441\u044C \u043D\u0435\u0441\u0442\u0430\u0431\u0438\u043B\u044C\u043D\u044B\u043C\u0438. */
+  function parseOffsetMinutes(value) {
+    var number = value;
+    if (typeof number === 'string') {
+      number = trimText(number) === '' ? NaN : Number(number);
+    }
+    if (typeof number !== 'number' || !isFinite(number)) {
+      return 0;
+    }
+    return Math.round(number);
+  }
+
+  function offsetKey(url) {
+    return '#' + trimText(url);
+  }
+
+  function sourceOffset(url) {
+    var key = offsetKey(url);
+    if (key === '#') {
+      return 0;
+    }
+    return hasOwn(sourceOffsets, key) ? sourceOffsets[key] : 0;
+  }
+
+  function setSourceOffset(url, minutes) {
+    if (!trimText(url)) {
+      return false;
+    }
+    sourceOffsets[offsetKey(url)] = parseOffsetMinutes(minutes);
+    return true;
+  }
+
+  function clearSourceOffsets() {
+    sourceOffsets = {};
+  }
+
+  /* \u042F\u0432\u043D\u044B\u0439 offsetMinutes \u0432\u0430\u0436\u043D\u0435\u0435 \u043A\u0430\u0440\u0442\u044B: 0 \u2014 \u0442\u043E\u0436\u0435 \u044F\u0432\u043D\u043E\u0435 \u00AB\u0431\u0435\u0437 \u0441\u0434\u0432\u0438\u0433\u0430\u00BB. */
+  function requestedOffset(opts) {
+    if (opts.offsetMinutes !== undefined && opts.offsetMinutes !== null) {
+      return parseOffsetMinutes(opts.offsetMinutes);
+    }
+    var url = trimText(opts.sourceUrl);
+    if (!url) {
+      return 0;
+    }
+    if (opts.offsets && typeof opts.offsets === 'object' && hasOwn(opts.offsets, url)) {
+      return parseOffsetMinutes(opts.offsets[url]);
+    }
+    return sourceOffset(url);
+  }
+
+  function formatOffset(value) {
+    var minutes = parseOffsetMinutes(value);
+    if (!minutes) {
+      return '0';
+    }
+    var sign = minutes > 0 ? '+' : '-';
+    var absolute = Math.abs(minutes);
+    var hours = Math.floor(absolute / 60);
+    var rest = absolute % 60;
+    var text = '';
+    if (hours) {
+      text = hours + ' \u0447';
+    }
+    if (rest) {
+      text += (text ? ' ' : '') + rest + ' \u043C\u0438\u043D';
+    }
+    return sign + text;
   }
 
   function isSpaceCode(code) {
@@ -429,6 +544,103 @@
     }
   }
 
+  /* TiviBro withSub(): "College Football" + "Dartmouth at Princeton" ->
+     "College Football: Dartmouth at Princeton", keeping a trailing "[HD]". */
+  function mergeSubTitle(title, subTitle) {
+    if (!title || !subTitle || !GAME_TITLE_PATTERN.test(title)) {
+      return title;
+    }
+    if (subTitle.length > 80 || !GAME_SUBTITLE_PATTERN.test(' ' + subTitle + ' ')) {
+      return title;
+    }
+    if (title.indexOf(subTitle) >= 0) {
+      return title;
+    }
+    var parts = /^([\s\S]*?)(\s*\[[^\]]*\]\s*)?$/.exec(title);
+    return parts[1] + ': ' + subTitle + (parts[2] || '');
+  }
+
+  function episodePart(text) {
+    var match = NS_PART_PATTERN.exec(trimText(text));
+    return match ? parseInt(match[1], 10) : -1;
+  }
+
+  /* xmltv_ns: "season.episode.part", zero-based, части могут быть пустыми. */
+  function episodeFromNs(text) {
+    var parts = trimText(text).split('.');
+    var season = episodePart(parts.length > 0 ? parts[0] : '');
+    var episode = episodePart(parts.length > 1 ? parts[1] : '');
+    if (season < 0) {
+      return episode < 0 ? '' : 'E' + (episode + 1);
+    }
+    return 'S' + (season + 1) + (episode < 0 ? '' : ' E' + (episode + 1));
+  }
+
+  function episodeFromOnscreen(text) {
+    var separated = ONSHOWN_EPISODE_PATTERN.exec(text);
+    if (separated) {
+      return 'S' + parseInt(separated[1], 10) + ' E' + parseInt(separated[2], 10);
+    }
+    var plain = PLAIN_EPISODE_PATTERN.exec(trimText(text));
+    return plain ? 'E' + parseInt(plain[1], 10) : '';
+  }
+
+  function readEpisodeNumbers(body) {
+    var numbers = [];
+    var cursor = 0;
+    var closeTag = '</episode-num>';
+    while (true) {
+      var open = findOpeningTag(body, 'episode-num', cursor);
+      if (open < 0) {
+        break;
+      }
+      var openEnd = findTagEnd(body, open);
+      if (openEnd < 0) {
+        break;
+      }
+      var tag = body.slice(open, openEnd + 1);
+      if (isSelfClosingTag(tag)) {
+        cursor = openEnd + 1;
+        continue;
+      }
+      var close = body.indexOf(closeTag, openEnd + 1);
+      if (close < 0) {
+        break;
+      }
+      numbers.push({
+        system: trimText(parseAttributes(tag).system).toLowerCase(),
+        text: elementContentText(body.slice(openEnd + 1, close))
+      });
+      cursor = close + 1;
+    }
+    return numbers;
+  }
+
+  /* onscreen читается первым, как в TiviBro: он ближе к тому, что видит
+     пользователь; xmltv_ns — запасной вариант. */
+  function parseEpisode(body) {
+    var numbers = readEpisodeNumbers(body);
+    var index;
+    var value;
+    for (index = 0; index < numbers.length; index++) {
+      if (numbers[index].system === 'onscreen') {
+        value = episodeFromOnscreen(numbers[index].text);
+        if (value) {
+          return value;
+        }
+      }
+    }
+    for (index = 0; index < numbers.length; index++) {
+      if (numbers[index].system === 'xmltv_ns') {
+        value = episodeFromNs(numbers[index].text);
+        if (value) {
+          return value;
+        }
+      }
+    }
+    return '';
+  }
+
   function parseChannels(text) {
     var channels = [];
     var cursor = 0;
@@ -526,6 +738,7 @@
     var anchor = settings.anchor;
     var counts = {};
     var lang = settings.lang;
+    var offsetMs = (settings.offsetMinutes || 0) * 60000;
     var cursor = 0;
     var programmeClose = '</programme>';
     while (true) {
@@ -554,6 +767,14 @@
         continue;
       }
       var stop = attributes.stop !== undefined ? parseXmltvDate(attributes.stop) : null;
+      /* Сдвиг источника — до окна и perChannel: иначе «сейчас/далее» и
+         бюджет передач считаются по чужому часовому поясу. */
+      if (offsetMs) {
+        start += offsetMs;
+        if (stop !== null) {
+          stop += offsetMs;
+        }
+      }
       if (stop === null || stop < start) {
         stop = start;
       }
@@ -581,14 +802,21 @@
         }
       }
       var body = text.slice(openEnd + 1, close);
+      var subTitle = readElementText(body, 'sub-title', lang);
       programmes.push({
         channel: channel,
         start: start,
         stop: stop,
-        title: readElementText(body, 'title', lang),
+        title: mergeSubTitle(readElementText(body, 'title', lang), subTitle),
+        subTitle: subTitle,
         desc: readElementText(body, 'desc', lang),
         category: readElementText(body, 'category', lang),
-        icon: findIconSrc(body)
+        icon: findIconSrc(body),
+        episode: parseEpisode(body),
+        isNew: NEW_PATTERN.test(body),
+        isLive: LIVE_PATTERN.test(body),
+        isPremiere: PREMIERE_PATTERN.test(body),
+        isRepeat: PREVIOUSLY_SHOWN_PATTERN.test(body)
       });
       if (limit && programmes.length >= limit) {
         break;
@@ -623,7 +851,8 @@
           Math.max(1, Math.floor(opts.limit)) : 0,
         perChannel: (typeof opts.perChannel === 'number' && opts.perChannel > 0) ?
           Math.max(1, Math.floor(opts.perChannel)) : 0,
-        lang: primaryLang(opts.lang)
+        lang: primaryLang(opts.lang),
+        offsetMinutes: requestedOffset(opts)
       };
       var xml = xmlText.indexOf('<!--') < 0 ? xmlText : stripComments(xmlText);
       result.channels = parseChannels(xml);
@@ -789,6 +1018,24 @@
     matchChannelId: matchChannelId,
     nowNext: nowNext,
     programmesFor: programmesFor,
+    setSourceOffset: setSourceOffset,
+    sourceOffset: sourceOffset,
+    clearSourceOffsets: clearSourceOffsets,
+    formatOffset: formatOffset,
     decodeEntities: decodeEntities
   };
+
+  if (typeof module !== 'undefined' && module && module.exports) {
+    module.exports = root.OrbitEpg;
+  }
+
+  /* Node-only convenience: `node js/epg.js --self-test` runs the full suite
+     from tests/epg.test.js, including its sabotage pass. A browser has no
+     module/require/process and never enters here. */
+  if (typeof process !== 'undefined' && process && process.argv &&
+      typeof require === 'function' &&
+      process.argv.indexOf('--self-test') >= 0) {
+    process.argv.splice(2, 0, __filename);
+    require('../tests/epg.test.js');
+  }
 }(typeof window !== 'undefined' ? window : this));

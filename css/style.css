@@ -1,11 +1,31 @@
 /* ============================================================
    Potato IPTV — webOS 3.0 stylesheet
-   Design language: pure black #000, white elements, 2px white
-   hairline dividers, #141414 panels, magenta #ff2d78 focus.
-   NO gradients, NO shadows, NO blur, NO CSS variables, NO flex gap,
-   NO clamp. Motion: transform/opacity, 140-200ms; colour changes are
-   focus feedback, not entrance/exit animation.
+   ------------------------------------------------------------
+   Direction: «НОЧНАЯ ПЕЧАТЬ» (midnight potato print).
+   The room is dark, the potato is earthy, the interface is printed:
+   warm black ground, bone-cream ink, sprout-lilac for focus/selection,
+   on-air amber only for «now/live». No glass, no blur, no grey SaaS
+   cards. Channel numbers are the wayfinding language.
+
+   Tokens (fixed hex, no CSS custom properties — Chromium 38):
+     soot   #000000  ground, video letterbox, OLED
+     peat   #171009  surfaces (warm umber)
+     flesh  #F2E5CC  primary ink / hairlines
+     sprout #C89BF0  focus, selection, print offset
+     tally  #FFB454  live / now / error rule
+     husk   #9C876D  secondary ink
+
+   Runtime: no CSS vars, grid, flex gap, :focus-visible, backdrop-filter,
+   clamp(). Flexbox, absolute positioning, transforms, opacity,
+   gradients, border-radius and @font-face woff are used.
    ============================================================ */
+
+@font-face {
+  font-family: "Potato Display";
+  font-style: normal;
+  font-weight: 700;
+  src: url("../assets/fonts/ptsansnarrow-bold.woff") format("woff");
+}
 
 html, body {
   margin: 0;
@@ -14,8 +34,8 @@ html, body {
   height: 100%;
   background: #000000;
   overflow: hidden;
-  color: #ffffff;
-  font-family: "LG Smart UI", "Inter", "Roboto", "Helvetica Neue", Arial, sans-serif;
+  color: #F2E5CC;
+  font-family: "LG Smart UI", "Roboto", "Helvetica Neue", Arial, sans-serif;
   -webkit-font-smoothing: antialiased;
   -webkit-user-select: none;
   user-select: none;
@@ -79,13 +99,16 @@ img { -webkit-user-drag: none; border: 0; }
   transition-delay: 0s, 0s;
 }
 
-/* ---------- hairline dividers ---------- */
+/* ---------- hairline dividers ----------
+   Cream rules are structural: they mark the printed edge of the panel
+   screen. On the player there is no hard chrome — only a scrim — so
+   its dividers disappear. */
 .hdiv {
   position: absolute;
   left: 0;
   width: 1920px;
   height: 2px;
-  background: #ffffff;
+  background: #F2E5CC;
   z-index: 5;
   -webkit-transition: opacity 180ms linear;
   transition: opacity 180ms linear;
@@ -93,6 +116,12 @@ img { -webkit-user-drag: none; border: 0; }
 .hdiv-hdr  { top: 96px; }
 .hdiv-ctl  { bottom: 120px; }
 .hdiv-foot { bottom: 96px; }
+
+#screen-player .hdiv-hdr,
+#screen-player .hdiv-ctl { display: none; }
+
+#screen-panel .hdiv-hdr { background: rgba(242,229,204,0.85); }
+#screen-panel .hdiv-foot { background: rgba(242,229,204,0.85); }
 
 /* ---------- автоскрытие интерфейса во время просмотра ----------
    #stage.ui-off ставит app.js после 5 с бездействия, когда идёт видео.
@@ -105,10 +134,6 @@ img { -webkit-user-drag: none; border: 0; }
 #stage.ui-off .ctlbar,
 #stage.ui-off .hdiv {
   opacity: 0;
-  /* visibility здесь намеренно НЕ трогаем: элемент должен оставаться
-     на месте и просто гаснуть по opacity, а pointer-events отключает
-     перехват кликов. Плавный выход накладок даёт пара opacity+visibility
-     с задержкой (см. .screen, .toast и т.д.). */
   pointer-events: none;
 }
 
@@ -121,8 +146,13 @@ img { -webkit-user-drag: none; border: 0; }
   left: 0;
   width: 1920px;
   height: 96px;
-  background: #141414;
+  /* no band: a scrim that dissolves into the picture */
+  background: -webkit-linear-gradient(top, rgba(0,0,0,0.95) 0%, rgba(0,0,0,0.55) 62%, rgba(0,0,0,0) 100%);
+  background: linear-gradient(to bottom, rgba(0,0,0,0.95) 0%, rgba(0,0,0,0.55) 62%, rgba(0,0,0,0) 100%);
   z-index: 6;
+}
+#screen-panel .hdr {
+  background: #000000;
 }
 .hdr-left {
   position: absolute;
@@ -141,27 +171,31 @@ img { -webkit-user-drag: none; border: 0; }
   white-space: nowrap;
 }
 
+/* printed key: square-ish, not a SaaS pill */
 .hbtn {
   display: inline-block;
   vertical-align: middle;
   width: 72px;
   height: 72px;
   margin: 12px 0 0 16px;
-  border-radius: 18px;
-  background: rgba(255,255,255,0);
-  color: #ffffff;
+  border-radius: 10px;
+  background: rgba(0,0,0,0);
+  color: #F2E5CC;
   line-height: 0;
   position: relative;
-  -webkit-transition: background-color 140ms linear;
-  transition: background-color 140ms linear;
+  -webkit-transition: background-color 140ms linear, color 140ms linear;
+  transition: background-color 140ms linear, color 140ms linear;
 }
 .hbtn svg {
   display: block;
-  width: 48px;
-  height: 48px;
-  margin: 12px auto 0;
+  width: 44px;
+  height: 44px;
+  margin: 14px auto 0;
 }
-.hbtn.is-focused { background: #ff2d78; }
+.hbtn.is-focused {
+  background: #C89BF0;
+  color: #171009;
+}
 
 .mascot-sm {
   display: inline-block;
@@ -171,39 +205,53 @@ img { -webkit-user-drag: none; border: 0; }
   margin-top: -4px;
 }
 
+/* title of the channel screen, printed next to the mascot */
+.panel-title {
+  display: inline-block;
+  vertical-align: middle;
+  margin-left: 22px;
+  font-family: "Potato Display", "LG Smart UI", "Roboto", Arial, sans-serif;
+  font-size: 40px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  color: #F2E5CC;
+  text-shadow: 4px 4px 0 #C89BF0;
+}
+
 /* quality badge (player header, left) */
 .qbadge {
   display: inline-block;
   vertical-align: middle;
-  height: 52px;
-  line-height: 48px;
-  padding: 0 24px;
-  border: 2px solid #ffffff;
-  border-radius: 26px;
-  background: rgba(255,255,255,0);
-  color: #ffffff;
+  height: 48px;
+  line-height: 44px;
+  padding: 0 22px;
+  border: 2px solid rgba(242,229,204,0.9);
+  border-radius: 24px;
+  background: rgba(0,0,0,0.25);
+  color: #F2E5CC;
+  font-family: "Potato Display", "LG Smart UI", "Roboto", Arial, sans-serif;
   font-size: 28px;
   font-weight: 700;
-  letter-spacing: 0.04em;
-  -webkit-transition: background-color 140ms linear, border-color 140ms linear;
-  transition: background-color 140ms linear, border-color 140ms linear;
+  letter-spacing: 0.05em;
+  -webkit-transition: background-color 140ms linear, border-color 140ms linear, color 140ms linear;
+  transition: background-color 140ms linear, border-color 140ms linear, color 140ms linear;
 }
 .qbadge.is-focused {
-  background: #ff2d78;
-  border-color: #ff2d78;
+  background: #C89BF0;
+  border-color: #C89BF0;
+  color: #171009;
 }
 
 .hdr-name {
   display: inline-block;
   vertical-align: middle;
-  margin-left: 28px;
+  margin-left: 24px;
   max-width: 1300px;     /* 100% не годится: слева в строке стоит бейдж качества */
-  font-size: 30px;
+  font-family: "Potato Display", "LG Smart UI", "Roboto", Arial, sans-serif;
+  font-size: 34px;
   font-weight: 700;
-  letter-spacing: 0.10em;
-  text-transform: uppercase;
-  color: #ffffff;
-  opacity: 0.85;
+  letter-spacing: 0.02em;
+  color: #F2E5CC;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -222,7 +270,7 @@ img { -webkit-user-drag: none; border: 0; }
 .splash-mascot {
   position: absolute;
   left: 50%;
-  top: 386px;
+  top: 368px;
   width: 360px;
   height: 360px;
   margin-left: -180px;
@@ -235,14 +283,17 @@ img { -webkit-user-drag: none; border: 0; }
 .splash-word {
   position: absolute;
   left: 0;
-  top: 776px;
+  top: 786px;
   width: 1920px;
   text-align: center;
-  font-size: 128px;
-  line-height: 128px;
-  font-weight: 900;
-  letter-spacing: 0.06em;
-  color: #ffffff;
+  font-family: "Potato Display", "LG Smart UI", "Roboto", Arial, sans-serif;
+  font-size: 136px;
+  line-height: 136px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  color: #F2E5CC;
+  /* the one loud gesture: a solid lilac misprint, like a potato stamp */
+  text-shadow: 10px 10px 0 #C89BF0;
 }
 
 /* ============================================================
@@ -297,6 +348,7 @@ img { -webkit-user-drag: none; border: 0; }
   -webkit-animation: orbit-spin 1.15s linear infinite;
   animation: orbit-spin 1.15s linear infinite;
 }
+.spinner svg path { fill: #F2E5CC; }
 @-webkit-keyframes orbit-spin {
   from { -webkit-transform: rotate(0deg); }
   to   { -webkit-transform: rotate(360deg); }
@@ -306,15 +358,15 @@ img { -webkit-user-drag: none; border: 0; }
   to   { transform: rotate(360deg); }
 }
 
-/* ---------- channel banner ---------- */
+/* ---------- channel banner: a printed ticket ---------- */
 .banner {
   position: absolute;
-  left: 0;
-  bottom: 0;
-  width: 720px;
-  height: 168px;
-  background: #141414;
-  border-top: 2px solid #ffffff;
+  left: 72px;
+  bottom: 160px;
+  width: 880px;
+  height: 184px;
+  background: #171009;
+  border-top: 2px solid #F2E5CC;
   z-index: 18;
   opacity: 0;
   visibility: hidden;
@@ -330,57 +382,67 @@ img { -webkit-user-drag: none; border: 0; }
   transform: translate3d(0, 0, 0);
   -webkit-transition-delay: 0s, 0s, 0s;
   transition-delay: 0s, 0s, 0s;
+  /* the ticket is «stamped» onto the picture */
+  box-shadow: 10px 10px 0 #C89BF0;
 }
-/* Номер — float, текстовый блок — BFC (overflow: hidden): колонка номера
-   растягивается под 3–4 цифры, текст сам сдвигается вправо без наложения. */
+/* number stub — the channel number is the wayfinding language */
 .banner-num {
-  float: left;
-  margin: 34px 24px 0 48px;
-  font-size: 84px;
-  line-height: 84px;
-  font-weight: 900;
-  letter-spacing: 0.02em;
-  color: #ffffff;
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 188px;
+  height: 182px;
+  background: #C89BF0;
+  color: #171009;
+  text-align: center;
+  line-height: 182px;
+  font-family: "Potato Display", "LG Smart UI", "Roboto", Arial, sans-serif;
+  font-size: 88px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
   white-space: nowrap;
 }
 .banner-txt {
-  margin: 44px 32px 0 0;
+  position: absolute;
+  left: 220px;
+  right: 28px;
+  top: 40px;
   overflow: hidden;
 }
 .banner-name {
-  font-size: 40px;
-  line-height: 44px;
+  font-family: "Potato Display", "LG Smart UI", "Roboto", Arial, sans-serif;
+  font-size: 42px;
+  line-height: 46px;
   font-weight: 700;
-  letter-spacing: 0.04em;
-  color: #ffffff;
+  letter-spacing: 0.02em;
+  color: #F2E5CC;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .banner-sub {
-  margin-top: 8px;
+  margin-top: 12px;
   font-size: 24px;
-  line-height: 26px;
+  line-height: 28px;
   font-weight: 400;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
-  color: rgba(255,255,255,0.62);
+  letter-spacing: 0.02em;
+  color: #9C876D;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-/* ---------- error card ---------- */
+/* ---------- error card: a cream form on the dark picture ---------- */
 .errcard {
   position: absolute;
   left: 50%;
   top: 50%;
-  width: 760px;
-  height: 320px;
-  margin: -160px 0 0 -380px;
-  background: #141414;
-  border-top: 2px solid #ffffff;
-  border-bottom: 2px solid #ffffff;
+  width: 780px;
+  height: 340px;
+  margin: -170px 0 0 -390px;
+  background: #F2E5CC;
+  border-top: 8px solid #FFB454;
+  border-radius: 6px;
   z-index: 24;
   opacity: 0;
   visibility: hidden;
@@ -392,17 +454,18 @@ img { -webkit-user-drag: none; border: 0; }
   visibility: visible;
   -webkit-transition-delay: 0s, 0s;
   transition-delay: 0s, 0s;
+  box-shadow: 12px 12px 0 #C89BF0;
 }
 .errcard-tech {
   position: absolute;
   left: 0;
-  bottom: 20px;
-  width: 760px;
+  bottom: 22px;
+  width: 780px;
   text-align: center;
-  font-size: 18px;
-  line-height: 22px;
-  letter-spacing: 0.04em;
-  color: #8f8f8f;            /* 5.7:1 на #141414 (было #7a7a7a = 4.29:1) */
+  font-size: 16px;
+  line-height: 20px;
+  letter-spacing: 0.02em;
+  color: #6B5A44;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -410,64 +473,68 @@ img { -webkit-user-drag: none; border: 0; }
 .errcard-title {
   position: absolute;
   left: 0;
-  top: 66px;
-  width: 760px;
+  top: 62px;
+  width: 780px;
   text-align: center;
-  font-size: 44px;
-  line-height: 44px;
-  font-weight: 900;
-  letter-spacing: 0.10em;
-  color: #ffffff;
+  font-family: "Potato Display", "LG Smart UI", "Roboto", Arial, sans-serif;
+  font-size: 46px;
+  line-height: 46px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #171009;
 }
 .errcard-sub {
   position: absolute;
   left: 0;
-  top: 130px;
-  width: 760px;
+  top: 124px;
+  width: 780px;
   text-align: center;
-  font-size: 24px;
-  line-height: 26px;
-  letter-spacing: 0.06em;
-  color: rgba(255,255,255,0.62);
+  font-size: 26px;
+  line-height: 30px;
+  letter-spacing: 0.02em;
+  color: #5A4A36;
 }
 .rbtn {
   position: absolute;
   left: 50%;
-  top: 196px;
+  top: 204px;
   width: 300px;
-  height: 76px;
+  height: 72px;
   margin-left: -150px;
-  border: 2px solid #ffffff;
-  border-radius: 38px;
-  background: rgba(255,255,255,0);
-  color: #ffffff;
-  font-size: 28px;
+  border: 2px solid #171009;
+  border-radius: 4px;
+  background: #171009;
+  color: #F2E5CC;
+  font-family: "Potato Display", "LG Smart UI", "Roboto", Arial, sans-serif;
+  font-size: 30px;
   font-weight: 700;
-  letter-spacing: 0.14em;
-  -webkit-transition: background-color 140ms linear, border-color 140ms linear;
-  transition: background-color 140ms linear, border-color 140ms linear;
+  letter-spacing: 0.10em;
+  -webkit-transition: background-color 140ms linear, color 140ms linear;
+  transition: background-color 140ms linear, color 140ms linear;
 }
 .rbtn.is-focused {
-  background: #ff2d78;
-  border-color: #ff2d78;
+  background: #C89BF0;
+  color: #171009;
+  box-shadow: 4px 4px 0 #171009;
 }
 
-/* ---------- toast ---------- */
+/* ---------- toast: a paper slip ---------- */
 .toast {
   position: absolute;
   left: 50%;
-  top: 56px;
-  width: 720px;
-  margin-left: -360px;
-  padding: 20px 0;
+  top: 52px;
+  width: 760px;
+  margin-left: -380px;
+  padding: 18px 0;
   text-align: center;
-  background: #141414;
-  border: 2px solid #ffffff;
-  border-radius: 18px;
-  font-size: 26px;
+  background: #F2E5CC;
+  border-left: 8px solid #FFB454;
+  border-radius: 4px;
+  font-family: "Potato Display", "LG Smart UI", "Roboto", Arial, sans-serif;
+  font-size: 28px;
   font-weight: 700;
-  letter-spacing: 0.06em;
-  color: #ffffff;
+  letter-spacing: 0.03em;
+  color: #171009;
   z-index: 40;
   opacity: 0;
   visibility: hidden;
@@ -483,45 +550,52 @@ img { -webkit-user-drag: none; border: 0; }
   transform: translate3d(0, 0, 0);
   -webkit-transition-delay: 0s, 0s, 0s;
   transition-delay: 0s, 0s, 0s;
+  box-shadow: 6px 6px 0 rgba(0,0,0,0.35);
 }
 
-/* ---------- bottom control bar ---------- */
+/* ---------- bottom control bar: three floating keys ---------- */
 .ctlbar {
   position: absolute;
   left: 0;
   bottom: 0;
   width: 1920px;
-  height: 120px;
-  background: #141414;
+  height: 150px;
+  background: -webkit-linear-gradient(bottom, rgba(0,0,0,0.92) 0%, rgba(0,0,0,0.45) 55%, rgba(0,0,0,0) 100%);
+  background: linear-gradient(to top, rgba(0,0,0,0.92) 0%, rgba(0,0,0,0.45) 55%, rgba(0,0,0,0) 100%);
   z-index: 6;
 }
 .ctl {
   position: absolute;
-  top: 14px;
-  width: 124px;
+  top: 36px;
+  width: 92px;
   height: 92px;
-  border-radius: 20px;
-  background: rgba(255,255,255,0);
-  color: #ffffff;
+  border: 2px solid rgba(242,229,204,0.30);
+  border-radius: 10px;
+  background: rgba(0,0,0,0.45);
+  color: #F2E5CC;
   line-height: 0;
-  -webkit-transition: background-color 140ms linear;
-  transition: background-color 140ms linear;
+  -webkit-transition: background-color 140ms linear, color 140ms linear, border-color 140ms linear;
+  transition: background-color 140ms linear, color 140ms linear, border-color 140ms linear;
 }
 .ctl svg {
   display: block;
-  width: 76px;
-  height: 76px;
-  margin: 8px auto 0;
+  width: 56px;
+  height: 56px;
+  margin: 16px auto 0;
 }
-.ctl.is-focused { background: #ff2d78; }
+.ctl.is-focused {
+  background: #C89BF0;
+  border-color: #C89BF0;
+  color: #171009;
+}
 
 /* home left / pause center / list right */
 #ctl-home { left: 88px; }
-#ctl-play { left: 898px; }
-#ctl-list { left: 1708px; }
+#ctl-play { left: 914px; }
+#ctl-list { left: 1740px; }
 
 /* ============================================================
-   TV-3  QUALITY TRAY  (+ settings tray, same language)
+   TV-3  QUALITY TRAY  (+ settings tray, same paper language)
    ============================================================ */
 .tray {
   position: absolute;
@@ -557,72 +631,86 @@ img { -webkit-user-drag: none; border: 0; }
   transform: translate3d(0, 0, 0);
 }
 
+/* a cream paper card: almost the only large light surface in the app */
 .tray-inner {
-  background: #ffffff;
-  border-radius: 32px;
-  padding: 16px;
+  background: #F2E5CC;
+  border-radius: 6px;
+  padding: 14px;
   width: 392px;
+  box-shadow: 8px 8px 0 rgba(0,0,0,0.45);
 }
 
+/* each option is a rubber stamp on the paper */
 .q-pill {
   display: block;
   position: relative;
-  width: 360px;
+  width: 364px;
   height: 88px;
   margin: 0;
-  border: 6px solid #000000;
-  border-radius: 28px;
-  background: #000000;
-  color: #ffffff;
+  border: 3px solid #171009;
+  border-radius: 4px;
+  background: #171009;
+  color: #F2E5CC;
   text-align: left;
-  -webkit-transition: border-color 140ms linear;
-  transition: border-color 140ms linear;
+  -webkit-transition: background-color 140ms linear, border-color 140ms linear, color 140ms linear;
+  transition: background-color 140ms linear, border-color 140ms linear, color 140ms linear;
 }
-.q-pill + .q-pill { margin-top: 10px; }
-.q-pill.is-focused { border-color: #ff2d78; }
+.q-pill + .q-pill { margin-top: 12px; }
+.q-pill.is-focused {
+  background: #C89BF0;
+  border-color: #C89BF0;
+  color: #171009;
+  box-shadow: 4px 4px 0 #171009;
+}
 
 .q-check {
   position: absolute;
-  left: 22px;
-  top: 16px;
-  width: 44px;
-  height: 44px;
+  left: 18px;
+  top: 20px;
+  width: 42px;
+  height: 42px;
   opacity: 0;
   visibility: hidden;
-  color: #ffffff;
+  color: #C89BF0;
 }
-.q-check svg { width: 44px; height: 44px; display: block; }
-.q-check svg * { stroke: #ffffff; }
+.q-check svg { width: 42px; height: 42px; display: block; }
+.q-check svg * { stroke: #C89BF0; }
 .q-pill.is-current .q-check { opacity: 1; visibility: visible; }
+.q-pill.is-focused .q-check svg * { stroke: #171009; }
 
 .q-label {
   position: absolute;
-  left: 84px;
+  left: 76px;
   top: 0;
-  height: 76px;
-  line-height: 76px;
-  font-size: 38px;
+  height: 82px;
+  line-height: 82px;
+  font-family: "Potato Display", "LG Smart UI", "Roboto", Arial, sans-serif;
+  font-size: 34px;
   font-weight: 700;
   letter-spacing: 0.02em;
-  color: #ffffff;
+  color: #F2E5CC;
 }
-.q-pill.no-check .q-label { left: 40px; }
+.q-pill.no-check .q-label { left: 38px; }
+#settings-tray .q-label { left: 20px; }
 
 .q-value {
   position: absolute;
-  right: 34px;
+  right: 22px;
   top: 0;
-  height: 76px;
-  line-height: 76px;
-  font-size: 30px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  color: rgba(255,255,255,0.70);
+  height: 82px;
+  line-height: 82px;
+  font-size: 26px;
+  font-weight: 400;
+  letter-spacing: 0.02em;
+  color: #9C876D;
 }
+.q-pill.is-focused .q-label,
+.q-pill.is-focused .q-value { color: #171009; }
+.q-pill.is-focused .q-value { color: rgba(23,16,9,0.70); }
 
 /* качество, которого у канала нет (резолвер уведёт на другой поток) */
 .q-pill.is-off .q-label,
-.q-pill.is-off .q-value { opacity: 0.40; }
+.q-pill.is-off .q-value { opacity: 0.38; }
 
 /* ============================================================
    TV-1  CHANNEL PANEL
@@ -636,48 +724,66 @@ img { -webkit-user-drag: none; border: 0; }
   overflow: hidden;
   z-index: 3;
 }
+/* the shelf: a quiet table edge behind the tickets */
+#rail-viewport:before {
+  content: "";
+  position: absolute;
+  left: 64px;
+  right: 64px;
+  top: 622px;
+  height: 2px;
+  background: rgba(242,229,204,0.14);
+}
 
 #rail {
   position: absolute;
   left: 0;
-  top: 242px;
-  height: 302px;
+  top: 262px;
+  height: 360px;
   white-space: nowrap;
   -webkit-transition: -webkit-transform 200ms ease-out;
   transition: transform 200ms ease-out;
 }
 
+/* a channel ticket: logo plate + number stub */
 .card {
   display: inline-block;
   vertical-align: top;
   position: relative;
   width: 300px;
-  height: 300px;
-  padding: 7px;
-  border: 7px solid rgba(0,0,0,0);
-  border-radius: 38px;
+  height: 360px;
+  padding: 0;
+  border: 6px solid rgba(0,0,0,0);
+  border-radius: 8px;
   white-space: normal;
   -webkit-transition: border-color 140ms linear;
   transition: border-color 140ms linear;
 }
 .card + .card { margin-left: 56px; }
-.card.is-focused { border-color: #ff2d78; }
+.card.is-focused {
+  border-color: #C89BF0;
+  /* the stamped edge */
+  box-shadow: 8px 8px 0 rgba(242,229,204,0.92);
+}
 
 .card-in {
   position: relative;
-  width: 272px;
-  height: 272px;
-  border-radius: 26px;
+  width: 288px;
+  height: 288px;
+  border-radius: 3px;
   overflow: hidden;
-  background: #141414;
+  background: #171009;
+  /* quiet printed edge: separates the plate from the black room without
+     adding a bright border or a layout box */
+  box-shadow: inset 0 0 0 2px rgba(242,229,204,0.08);
 }
 
 .card-logo {
   position: absolute;
   left: 0;
   top: 0;
-  width: 272px;
-  height: 272px;
+  width: 288px;
+  height: 288px;
   object-fit: contain;
   display: none;
 }
@@ -685,31 +791,49 @@ img { -webkit-user-drag: none; border: 0; }
 
 .card-txt {
   position: absolute;
-  left: 12px;
+  left: 0;
   top: 0;
-  width: 248px;
-  height: 272px;
-  line-height: 272px;
+  width: 288px;
+  height: 288px;
+  line-height: 288px;
   text-align: center;
+  padding: 0 14px;
+  font-family: "Potato Display", "LG Smart UI", "Roboto", Arial, sans-serif;
   font-size: 44px;
-  font-weight: 900;
-  letter-spacing: 0.02em;
-  color: #ffffff;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  color: #F2E5CC;
+  /* readable on any channel brand colour, including white */
+  text-shadow: 0 2px 0 rgba(0,0,0,0.55);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .card.has-logo .card-txt { display: none; }
 
+/* number stub — a perforated ticket edge */
 .card-num {
   position: absolute;
-  left: 20px;
-  bottom: 16px;
-  font-size: 22px;
-  line-height: 22px;
+  left: 0;
+  bottom: 0;
+  width: 288px;
+  height: 60px;
+  line-height: 60px;
+  text-align: center;
+  background: #171009;
+  border-top: 2px dashed rgba(242,229,204,0.28);
+  font-family: "Potato Display", "LG Smart UI", "Roboto", Arial, sans-serif;
+  font-size: 38px;
   font-weight: 700;
-  letter-spacing: 0.10em;
-  color: rgba(255,255,255,0.62);
+  letter-spacing: 0.08em;
+  color: #F2E5CC;
+  -webkit-transition: background-color 140ms linear, color 140ms linear, border-color 140ms linear;
+  transition: background-color 140ms linear, color 140ms linear, border-color 140ms linear;
+}
+.card.is-focused .card-num {
+  background: #C89BF0;
+  border-top-color: rgba(23,16,9,0.35);
+  color: #171009;
 }
 
 #panel-foot {
@@ -718,13 +842,25 @@ img { -webkit-user-drag: none; border: 0; }
   bottom: 0;
   width: 1920px;
   height: 96px;
-  background: #141414;
+  background: #000000;
   z-index: 6;
+}
+/* footer legend: the two keys that matter on this screen */
+.panel-hint {
+  position: absolute;
+  left: 64px;
+  top: 0;
+  height: 96px;
+  line-height: 96px;
+  font-size: 24px;
+  letter-spacing: 0.02em;
+  color: #9C876D;
+  white-space: nowrap;
 }
 .panel-empty {
   position: absolute;
   left: 0;
-  top: 440px;
+  top: 470px;
   width: 1920px;
   text-align: center;
   display: none;
@@ -732,16 +868,17 @@ img { -webkit-user-drag: none; border: 0; }
 }
 .panel-empty.is-on { display: block; }
 .panel-empty-title {
-  font-size: 44px;
-  font-weight: 900;
-  letter-spacing: 0.12em;
-  color: #ffffff;
+  font-family: "Potato Display", "LG Smart UI", "Roboto", Arial, sans-serif;
+  font-size: 46px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #F2E5CC;
 }
 .panel-empty-sub {
-  margin-top: 18px;
+  margin-top: 16px;
   font-size: 24px;
-  letter-spacing: 0.06em;
-  color: rgba(255,255,255,0.62);
+  letter-spacing: 0.02em;
+  color: #9C876D;
 }
 
 /* ============================================================
@@ -773,22 +910,28 @@ html.no-anim .spinner svg {
 #btn-search { position: absolute; right: 320px; top: 0; }
 
 .star-btn {
-  font-size: 42px;
+  font-size: 40px;
   line-height: 72px;
   text-align: center;
-  color: rgba(255,255,255,0.55);
+  color: #9C876D;
 }
-.star-btn.is-on { color: #ff2d78; }
-.star-btn.is-focused { color: #ffffff; }
+.star-btn.is-on { color: #C89BF0; }
+.star-btn.is-focused { color: #171009; }
 
-/* звезда избранного на карточке канала */
+/* звезда избранного на карточке канала: a small dark stamp so it
+   survives bright channel logos */
 .card-fav {
   position: absolute;
-  right: 18px;
+  right: 12px;
   top: 12px;
-  font-size: 30px;
-  line-height: 30px;
-  color: #ff2d78;
+  width: 38px;
+  height: 38px;
+  line-height: 38px;
+  text-align: center;
+  border-radius: 50%;
+  background: rgba(23,16,9,0.88);
+  font-size: 24px;
+  color: #C89BF0;
   z-index: 2;
 }
 
@@ -818,7 +961,8 @@ html.no-anim .spinner svg {
   top: 0;
   width: 1920px;
   height: 96px;
-  background: #141414;
+  background: #000000;
+  border-bottom: 2px solid rgba(242,229,204,0.85);
 }
 .search-title {
   position: absolute;
@@ -826,10 +970,11 @@ html.no-anim .spinner svg {
   top: 0;
   height: 96px;
   line-height: 96px;
-  font-size: 34px;
-  font-weight: 900;
-  letter-spacing: 0.14em;
-  color: #ffffff;
+  font-family: "Potato Display", "LG Smart UI", "Roboto", Arial, sans-serif;
+  font-size: 40px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #F2E5CC;
 }
 #search-close {
   position: absolute;
@@ -841,33 +986,33 @@ html.no-anim .spinner svg {
   left: 120px;
   top: 160px;
   width: 1680px;
-  height: 96px;
-  border-bottom: 2px solid #ffffff;
+  height: 92px;
+  border-bottom: 2px solid #F2E5CC;
 }
 .search-input {
   width: 1680px;
-  height: 90px;
-  padding: 0 8px;
+  height: 86px;
+  padding: 0 10px;
   background: transparent;
   border: 0;
-  color: #ffffff;
-  font-family: inherit;
+  color: #F2E5CC;
+  font-family: "LG Smart UI", "Roboto", "Helvetica Neue", Arial, sans-serif;
   font-size: 44px;
-  letter-spacing: 0.02em;
+  letter-spacing: 0.01em;
   outline: none;
   -webkit-user-select: text;
   user-select: text;
 }
-/* Фокус поля — сплошная заливка акцентом: #ff2d78 против #000 даёт 5.9:1,
+/* Фокус поля — сплошная заливка акцентом: #C89BF0 против #000 даёт 9.4:1,
    видно с дивана; глобальный outline: none остаётся, индикатор — фон. */
 .search-input.is-focused,
 .search-input:focus {
-  background: #ff2d78;
-  color: #000000;
+  background: #C89BF0;
+  color: #171009;
 }
 .search-input.is-focused::-webkit-input-placeholder,
-.search-input:focus::-webkit-input-placeholder { color: rgba(0,0,0,0.55); }
-.search-input::-webkit-input-placeholder { color: rgba(255,255,255,0.35); }
+.search-input:focus::-webkit-input-placeholder { color: rgba(23,16,9,0.55); }
+.search-input::-webkit-input-placeholder { color: rgba(242,229,204,0.35); }
 /* 672px = 8 строк по 84px: окно заканчивается ровно на границе строки.
    overflow: hidden остаётся скролл-контейнером, app.js двигает scrollTop. */
 .search-results {
@@ -884,19 +1029,25 @@ html.no-anim .spinner svg {
   width: 1680px;
   height: 84px;
   line-height: 84px;
-  padding: 0 520px 0 28px;   /* справа зарезервирована колонка времени */
-  border-bottom: 2px solid rgba(255,255,255,0.16);
+  padding: 0 520px 0 24px;   /* справа зарезервирована колонка времени */
+  border-bottom: 2px solid rgba(242,229,204,0.12);
   text-align: left;
   font-size: 32px;
-  color: #ffffff;
+  color: #F2E5CC;
   white-space: nowrap;
   overflow: hidden;
 }
-.search-item.is-focused { background: #ff2d78; }
+.search-item.is-focused {
+  background: #C89BF0;
+  color: #171009;
+  border-bottom-color: #C89BF0;
+}
 .search-name {
   display: inline-block;
   vertical-align: top;
   max-width: 1000px;
+  font-family: "Potato Display", "LG Smart UI", "Roboto", Arial, sans-serif;
+  font-size: 34px;
   font-weight: 700;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -904,34 +1055,35 @@ html.no-anim .spinner svg {
 .search-group {
   margin-left: 22px;
   font-size: 24px;
-  color: rgba(255,255,255,0.55);
+  color: #9C876D;
 }
-.search-item.is-focused .search-group { color: #ffffff; }
+.search-item.is-focused .search-group { color: rgba(23,16,9,0.70); }
 /* Время — не float: float после длинного имени падал на следующую строку
    и наезжал на соседний результат. Теперь это колонка справа. */
 .search-time {
   position: absolute;
-  right: 28px;
+  right: 24px;
   top: 0;
   max-width: 460px;
   line-height: 84px;
   font-size: 24px;
-  color: rgba(255,255,255,0.55);
+  color: #9C876D;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.search-item.is-focused .search-time { color: #ffffff; }
+.search-item.is-focused .search-time { color: rgba(23,16,9,0.70); }
 .search-empty {
   position: absolute;
   left: 0;
   top: 380px;
   width: 1920px;
   text-align: center;
-  font-size: 34px;
+  font-family: "Potato Display", "LG Smart UI", "Roboto", Arial, sans-serif;
+  font-size: 36px;
   font-weight: 700;
-  letter-spacing: 0.12em;
-  color: rgba(255,255,255,0.45);
+  letter-spacing: 0.06em;
+  color: #9C876D;
   display: none;
 }
 .search-empty.is-on { display: block; }

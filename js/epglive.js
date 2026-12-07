@@ -193,7 +193,7 @@
     if (!text) {
       return '';
     }
-    var match = text.match(/^([a-z][a-z0-9+.-]*:\/\/)([^\/?#]*)([\s\S]*)$/i);
+    var match = text.match(/^([a-z][a-z0-9+.-]*:\/\/)([^/?#]*)([\s\S]*)$/i);
     if (match) {
       var authority = match[2];
       var at = authority.lastIndexOf('@');
@@ -1051,7 +1051,7 @@
         state.loading = true;
         activeRun = { id: myRun, supersede: supersede };
 
-        function respond(error, text) {
+        var respond = function (error, text) {
           if (settled || responded) {
             return;
           }
@@ -1118,7 +1118,7 @@
             error: '',
             fromCache: false
           });
-        }
+        };
 
         try {
           request(url, respond, timeoutMs);

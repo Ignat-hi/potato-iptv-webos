@@ -6,6 +6,9 @@ __pycache__/
 .ruff_cache/
 *.pyc
 
+# Локальные линтеры (tools/lint.py)
+.lint/
+
 # Внешние заготовки, не относящиеся к приложению
 Icon Pack/
 Rough design template/

@@ -1,0 +1,101 @@
+{
+  "comment": "Курируемые сиды autofinder: адреса из js/channels.js, m3u/, r.txt и известные публичные демо-потоки. Ничего здесь не считается проверенным до --probe.",
+  "candidates": [
+    {
+      "name": "DEMO BBB 720p",
+      "url": "https://test-streams.mux.dev/x36xhzz/url_0/193039199_mp4_h264_aac_hd_7.m3u8",
+      "group": "Тест",
+      "notes": "media-плейлист из js/channels.js demo1"
+    },
+    {
+      "name": "DEMO BBB master",
+      "url": "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8",
+      "group": "Тест",
+      "notes": "master из js/channels.js test1; в эмуляторе ошибка 3"
+    },
+    {
+      "name": "DEMO BIPBOP 720p",
+      "url": "https://devstreaming-cdn.apple.com/videos/streaming/examples/bipbop_4x3/gear4/prog_index.m3u8",
+      "group": "Тест",
+      "notes": "TS без EXT-X-MEDIA из js/channels.js demo2"
+    },
+    {
+      "name": "DEMO ToS 750p",
+      "url": "https://demo.unified-streaming.com/k8s/features/stable/video/tears-of-steel/tears-of-steel.ism/tears-of-steel-audio_eng=128002-video_eng=2200000.m3u8",
+      "group": "Тест",
+      "notes": "TS из js/channels.js demo3"
+    },
+    {
+      "name": "DEMO live scte35",
+      "url": "https://demo.unified-streaming.com/k8s/live/stable/scte35.isml/.m3u8",
+      "group": "Тест",
+      "notes": "живой master из js/channels.js test3; в эмуляторе ошибка 4"
+    },
+    {
+      "name": "Mux ToS fMP4",
+      "url": "https://test-streams.mux.dev/tos_ismc/main.m3u8",
+      "group": "Тест",
+      "notes": "контрольный fMP4-поток: должен получить platform_fmp4"
+    },
+    {
+      "name": "Bitmovin Sintel",
+      "url": "https://bitdash-a.akamaihd.net/content/sintel/hls/playlist.m3u8",
+      "group": "Международные",
+      "notes": "публичный демо-поток Bitmovin"
+    },
+    {
+      "name": "Bitmovin Art of Motion",
+      "url": "https://bitdash-a.akamaihd.net/content/MI201109210084_1/m3u8s/f08e80da-bf1d-4e3d-8899-f0f6155f6efa.m3u8",
+      "group": "Международные",
+      "notes": "публичный демо-поток Bitmovin"
+    },
+    {
+      "name": "НТВ 1080p",
+      "url": "https://cdn.ntv.ru/ntv0_foreign/tracks-v1a1/mono.m3u8",
+      "group": "Общественные",
+      "notes": "семейство cdn.ntv.ru; известный особый случай нативного webOS 3.0"
+    },
+    {
+      "name": "НТВ 720p",
+      "url": "https://cdn.ntv.ru/ntv0_foreign/tracks-v2a1/mono.m3u8",
+      "group": "Общественные",
+      "notes": "семейство cdn.ntv.ru; известный особый случай нативного webOS 3.0"
+    },
+    {
+      "name": "НТВ 576p",
+      "url": "https://cdn.ntv.ru/ntv0_foreign/tracks-v3a1/mono.m3u8",
+      "group": "Общественные",
+      "notes": "семейство cdn.ntv.ru; известный особый случай нативного webOS 3.0"
+    },
+    {
+      "name": "НТВ 480p",
+      "url": "https://cdn.ntv.ru/ntv0_foreign/tracks-v4a1/mono.m3u8",
+      "group": "Общественные",
+      "notes": "семейство cdn.ntv.ru; известный особый случай нативного webOS 3.0"
+    },
+    {
+      "name": "НТВ HD cdn2",
+      "url": "http://cdn2.ntv.ru/ntv0_hd/playlist.m3u8",
+      "group": "Общественные",
+      "notes": "адрес из m3u/нтв/нтв 1080p.txt; http"
+    },
+    {
+      "name": "НТВ hit",
+      "url": "http://cdn.ntv.ru/th_hit/tracks-v1a1/mono.m3u8",
+      "group": "Общественные",
+      "notes": "второй CDN НТВ; http"
+    },
+    {
+      "name": "Rutube genetta 720p river",
+      "url": "https://river-1.rutube.ru/stream/genetta-318.m9.rutube.ru/uT0GOQ1-ByuMzG06m_L2DA/1797222937/546602986e6a424d74d594876ddb3f04/720p_stream.m3u8",
+      "group": "Кино",
+      "notes": "подписанный адрес с epoch в пути (r.txt); проверка short_expiry"
+    },
+    {
+      "name": "Rutube genetta 720p salam",
+      "url": "https://salam-kz-kzt-61.rtbcdn.ru/dive/river-3-3112.rtbcdn.ru/uT0GOQ1-ByuMzG06m_L2DA/stream/genetta-318.m9.rutube.ru/xCaR3fyWAgvBXKCwSgFfZg/1797222937/546602986e6a424d74d594876ddb3f04/720p_stream.m3u8",
+      "group": "Кино",
+      "notes": "подписанный адрес с epoch в пути (r.txt); проверка short_expiry"
+    }
+  ]
+}

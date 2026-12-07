@@ -160,6 +160,35 @@ function runSuite(options) {
         window.HTMLMediaElement.prototype.pause = function () { this.__paused = true; };
         window.HTMLMediaElement.prototype.load = function () {};
 
+        /* MSE-канал (НТВ) не должен тянуть настоящий hls.js в jsdom:
+           подменяем конструктор и MediaSource, а вызовы пишем в журнал.
+           window.Hls задан заранее — ленивый загрузчик vendor-скрипта
+           тогда вообще не трогает сеть/файлы. */
+        window.__hlsCalls = { created: [], destroyed: 0 };
+        function FakeHls(config) {
+          this.config = config;
+          this.handlers = {};
+          this.url = '';
+          this.dead = false;
+          window.__hlsCalls.created.push(this);
+        }
+        FakeHls.Events = { ERROR: 'hlsError', MANIFEST_PARSED: 'hlsManifestParsed' };
+        FakeHls.prototype.on = function (name, fn) {
+          if (!this.handlers[name]) { this.handlers[name] = []; }
+          this.handlers[name].push(fn);
+        };
+        FakeHls.prototype.attachMedia = function (video) { this.video = video; };
+        FakeHls.prototype.loadSource = function (url) { this.url = url; };
+        FakeHls.prototype.recoverMediaError = function () {};
+        FakeHls.prototype.destroy = function () {
+          this.dead = true;
+          window.__hlsCalls.destroyed++;
+        };
+        window.Hls = FakeHls;
+        window.MediaSource = {
+          isTypeSupported: function () { return true; }
+        };
+
         /* у file:// источника localStorage в jsdom непрозрачный (SecurityError),
            поэтому подсовываем эквивалент в памяти — проверяем НАШ код записи */
         var usable = true;
@@ -374,22 +403,26 @@ function runChecks(win, suite) {
   step(function () {
     var raw = win.ORBIT_CHANNELS || [];
     var list = channelList();
-    var expected = ['demo1', 'demo2', 'demo3', 'test1', 'test2', 'test3'];
+    var expected = ['demo1', 'demo2', 'demo3', 'ntv',
+      'dw-en', 'france24-en', 'aljazeera-en', 'bloomberg', 'cgtn-en',
+      'cnbc-uk', 'nhk-world', 'redbull-tv', 'rt-doc', 'rt-de', 'euronews-en',
+      'test1', 'test2', 'test3'];
     var i;
 
     equal('каналов в конфиге', raw.length, list.length);
+    equal('каналов в конфиге ровно 18', raw.length, 18);
     ok('в конфиге есть каналы', list.length > 0, String(list.length));
     for (i = 0; i < expected.length; i++) {
       ok('канал ' + expected[i] + ' есть', !!findChannel(expected[i]));
     }
-    ok('НТВ отсутствует в конфиге', !findChannel('ntv') && !rawHasId('ntv'));
-    ok('ни один поток не ссылается на ntv.ru', countNtvReferences() === 0,
-      String(countNtvReferences()));
+    ok('НТВ включён в конфиг', !!findChannel('ntv') && rawHasId('ntv'));
+    equal('НТВ: четыре потока с ntv.ru', countNtvReferences(), 4);
     equal('карточек в карусели', railCards().length, list.length);
 
     var textOk = true;
     var cleanFallbackOk = true;
     var logoOk = true;
+    var ntvTextOk = false;
     var badCard = '';
     var card, txt, img;
     for (i = 0; i < list.length; i++) {
@@ -404,16 +437,27 @@ function runChecks(win, suite) {
         }
         if (img) { cleanFallbackOk = false; }
       } else {
-        logoOk = false;
+        /* НТВ — единственный канал с логотипом: карточка обязана нести
+           img с точным data-logo (src грузится лениво, окном фокуса). */
+        if (!img || img.getAttribute('data-logo') !== list[i].logo) {
+          logoOk = false;
+          badCard = list[i].id + ': нет img[data-logo]';
+        }
+        if (txt && txt.textContent === list[i].name) { ntvTextOk = true; }
       }
     }
     ok('карточки без логотипа показывают название', textOk, badCard);
     ok('у карточек без логотипа нет пустого img', cleanFallbackOk);
-    ok('в текущем конфиге нет логотипов (демо и диагностика)', logoOk);
-    ok('карточка НТВ не построена', !doc.querySelector('#rail .card-txt') ||
-      doc.querySelector('#rail').textContent.indexOf('НТВ') < 0);
+    ok('логотип есть только у НТВ и с точным путём', logoOk, badCard);
+    ok('у карточки НТВ есть текстовая подпись', ntvTextOk);
+    ok('карточка НТВ построена',
+      !!doc.querySelector('#rail') &&
+      doc.querySelector('#rail').textContent.indexOf('НТВ') >= 0);
 
-    var numbers = { demo1: 1, demo2: 2, demo3: 3, test1: 91, test2: 92, test3: 93 };
+    var numbers = { demo1: 1, demo2: 2, demo3: 3, ntv: 4,
+      'dw-en': 5, 'france24-en': 6, 'aljazeera-en': 7, bloomberg: 8, 'cgtn-en': 9,
+      'cnbc-uk': 10, 'nhk-world': 11, 'redbull-tv': 12, 'rt-doc': 13, 'rt-de': 14,
+      'euronews-en': 15, test1: 91, test2: 92, test3: 93 };
     var id;
     for (id in numbers) {
       if (Object.prototype.hasOwnProperty.call(numbers, id) && findChannel(id)) {
@@ -448,6 +492,70 @@ function runChecks(win, suite) {
       test2Url.indexOf('/url_0/') >= 0, test2Url);
     ok('test3: живой HLS с чужого CDN',
       test3Url.indexOf('demo.unified-streaming.com') >= 0, test3Url);
+
+    /* Одиннадцать нативных каналов, проверенных на эмуляторе 2026-12-07:
+       имя, группа, честный ключ качества и точный адрес закреплены,
+       engine быть не должно. */
+    var verifiedNative = [
+      { id: 'dw-en', name: 'DW English', group: 'Новости', quality: '720',
+        url: 'https://dwamdstream102.akamaized.net/hls/live/2015525/dwstream102/stream04/streamPlaylist.m3u8' },
+      { id: 'france24-en', name: 'France 24', group: 'Новости', quality: '720',
+        url: 'https://live.france24.com/hls/live/2037218/F24_EN_HI_HLS/master_5000.m3u8' },
+      { id: 'aljazeera-en', name: 'Al Jazeera English', group: 'Новости', quality: '720',
+        url: 'https://amg00222-amg00222c4-amgplt0002.playout.now3.amagi.tv/aljazeera-noscte/playlist720P.m3u8' },
+      { id: 'bloomberg', name: 'Bloomberg TV', group: 'Новости', quality: '720',
+        url: 'https://liveproduseast.global.ssl.fastly.net/us/Channel-USTV-AWS-virginia-2/Source-USTV-10000-1-slxdlg-BP-HD-4-86X4McEAF4SL_live.m3u8' },
+      { id: 'cgtn-en', name: 'CGTN English', group: 'Новости', quality: '1080',
+        url: 'https://english-livebkali.cgtn.com/live/encgtn_0.m3u8' },
+      { id: 'cnbc-uk', name: 'CNBC UK', group: 'Новости', quality: '720',
+        url: 'https://amg01079-nbcuuk-amg01079c2-samsung-gb-1258.playouts.now.amagi.tv/playlist720_p.m3u8' },
+      { id: 'nhk-world', name: 'NHK World-Japan', group: 'Новости', quality: '720',
+        url: 'https://nhk.lls.pbs.org/index_720p.m3u8' },
+      { id: 'redbull-tv', name: 'Red Bull TV', group: 'Спорт', quality: '1080',
+        url: 'https://rbmn-live.akamaized.net/hls/live/590964/BoRB-AT/master_6660.m3u8' },
+      { id: 'rt-doc', name: 'RT Documentary', group: 'Документальные', quality: '540',
+        url: 'https://rt-rtd.rttv.com/live/rtdoc/playlist_1600Kb.m3u8' },
+      { id: 'rt-de', name: 'RT DE', group: 'Новости', quality: '720',
+        url: 'https://rt-ger.rttv.com/live/rtdeutsch/playlist_2500Kb.m3u8' },
+      { id: 'euronews-en', name: 'Euronews English', group: 'Новости', quality: '720',
+        url: 'https://a-cdn.klowdtv.com/live3/euronews_720p/chunks.m3u8' }
+    ];
+    var vn, vch;
+    for (i = 0; i < verifiedNative.length; i++) {
+      vn = verifiedNative[i];
+      vch = channelOrStub(vn.id);
+      equal('канал ' + vn.id + ': имя', vch.name, vn.name);
+      equal('канал ' + vn.id + ': группа', vch.group, vn.group);
+      equal('канал ' + vn.id + ': поток ' + vn.quality,
+        (vch.streams || {})[vn.quality], vn.url);
+      ok('канал ' + vn.id + ': нативный путь (без engine)', !vch.engine);
+    }
+
+    /* НТВ: единственный MSE-канал; потоки — готовые media-плейлисты */
+    var ntv = channelOrStub('ntv');
+    var ntvStreams = ntv.streams || {};
+    equal('НТВ: номер 4', ntv.num, 4);
+    equal('НТВ: движок mse', ntv.engine, 'mse');
+    equal('НТВ: логотип', ntv.logo, 'assets/logos/ntv.png');
+    equal('НТВ: группа', ntv.group, 'Федеральные');
+    equal('НТВ: 1080p — tracks-v1a1', ntvStreams['1080'],
+      'https://cdn.ntv.ru/ntv0_hd/tracks-v1a1/mono.m3u8');
+    equal('НТВ: 720p — tracks-v2a1', ntvStreams['720'],
+      'https://cdn.ntv.ru/ntv0_hd/tracks-v2a1/mono.m3u8');
+    equal('НТВ: 576p — tracks-v3a1', ntvStreams['576'],
+      'https://cdn.ntv.ru/ntv0_hd/tracks-v3a1/mono.m3u8');
+    equal('НТВ: 480p — tracks-v4a1', ntvStreams['480'],
+      'https://cdn.ntv.ru/ntv0_hd/tracks-v4a1/mono.m3u8');
+    var ntvMaster = false;
+    var nk;
+    for (nk in ntvStreams) {
+      if (Object.prototype.hasOwnProperty.call(ntvStreams, nk) &&
+          /index\.m3u8|master/i.test(String(ntvStreams[nk]))) {
+        ntvMaster = true;
+      }
+    }
+    ok('НТВ: только media-плейлисты, без master/index', !ntvMaster);
+
     var httpsOnly = true;
     var urlSample = '';
     var j, k2;
@@ -642,6 +750,49 @@ function runChecks(win, suite) {
     ok('с 1080p галочка снята',
       !hasClass(doc.querySelector('#quality-tray .q-pill[data-quality="1080"]'), 'is-current'));
     equal('фокус вернулся в нижнюю панель', focusedText(), 'ctl-play');
+  });
+
+  /* --- 6b. НТВ: engine-gate и MSE-путь (hls.js подменён в beforeParse) --- */
+  step(function () {
+    APP.goPlayer();
+    var calls = win.__hlsCalls;
+    var before = calls.created.length;
+    var ntvIndex = indexOfChannel('ntv');
+    ok('индекс НТВ найден', ntvIndex >= 0, String(ntvIndex));
+
+    APP.selectChannel(idxDemo1);
+    equal('нативный канал не создаёт hls', calls.created.length, before);
+    equal('нативный канал не подключает vendor-скрипт',
+      doc.querySelectorAll('script[src*="hls.min.js"]').length, 0);
+
+    APP.selectChannel(ntvIndex);
+    equal('НТВ создал ровно один hls-инстанс', calls.created.length, before + 1);
+    var inst = calls.created[calls.created.length - 1] || {};
+    equal('hls получил 720-поток НТВ', inst.url,
+      'https://cdn.ntv.ru/ntv0_hd/tracks-v2a1/mono.m3u8');
+    equal('hls привязан к тому же video', inst.video, $('video'));
+    equal('баннер НТВ: номер', $('banner-num').textContent, '04');
+    equal('баннер НТВ: имя', $('banner-name').textContent, 'НТВ');
+    ok('карточка ошибки не показана', !hasClass($('error-card'), 'is-on'));
+    ok('MSE-путь не ставит m3u8 в video.src напрямую',
+      String($('video').src).indexOf('cdn.ntv.ru') < 0, String($('video').src));
+
+    APP.setQuality(1080);
+    equal('смена качества НТВ пересоздала hls', calls.created.length, before + 2);
+    var inst1080 = calls.created[calls.created.length - 1] || {};
+    equal('hls получил 1080-поток НТВ', inst1080.url,
+      'https://cdn.ntv.ru/ntv0_hd/tracks-v1a1/mono.m3u8');
+    ok('старый 720-инстанс убит', !!inst && inst.dead === true);
+    APP.setQuality(720);
+    equal('возврат на 720 снова пересоздал hls', calls.created.length, before + 3);
+    var inst720 = calls.created[calls.created.length - 1] || {};
+
+    APP.selectChannel(idxDemo1);
+    ok('уход с НТВ убил hls-инстанс', !!inst720 && inst720.dead === true);
+    equal('нативный поток снова в video.src', String($('video').src),
+      String(demo1.streams['720']));
+    ok('после ухода карточки ошибки нет', !hasClass($('error-card'), 'is-on'));
+    APP.goPlayer();
   });
 
   /* --- 7. BACK закрывает слои --- */
@@ -1459,6 +1610,30 @@ var MUTATIONS = [
     name: 'у demo2 неверный номер канала',
     search: '    num: 2,',
     replace: '    num: 9,'
+  },
+  {
+    file: 'js/channels.js',
+    name: 'у НТВ неверный номер канала',
+    search: '    num: 4,',
+    replace: '    num: 5,'
+  },
+  {
+    file: 'js/channels.js',
+    name: 'у НТВ пропал MSE-движок',
+    search: "    engine: 'mse',",
+    replace: "    engine: '',"
+  },
+  {
+    file: 'js/channels.js',
+    name: 'у CNBC UK подменено имя',
+    search: "    name: 'CNBC UK',",
+    replace: "    name: 'CNBC',"
+  },
+  {
+    file: 'js/channels.js',
+    name: 'у Euronews подменён адрес потока',
+    search: "'720': 'https://a-cdn.klowdtv.com/live3/euronews_720p/chunks.m3u8'",
+    replace: "'720': 'https://example.com/euronews.m3u8'"
   }
 ];
 

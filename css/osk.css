@@ -1,0 +1,202 @@
+/* ============================================================
+   Potato IPTV — экранная клавиатура (js/osk.js)
+   ------------------------------------------------------------
+   Порт dipcore/smart-tv-keyboard, тёмная тема (src/css/dark.css),
+   пересчитанная под 1920x1080. Палитра — css/style.css:
+   тёплый чёрный, кремовый текст #F2E5CC, чернила #171009,
+   акцент #C89BF0 (фокус — сплошная заливка), янтарь #FFB454.
+
+   Геометрия: единица клавиши 76px, зазор 8px между клавишами
+   (клавиша занимает length*76px, ширина = length*76-8).
+   Ряд из 15 единиц = 1140px; панель 1208px.
+
+   Chromium 38: только обычный CSS, без переменных и grid.
+   ============================================================ */
+
+.osk {
+  display: inline-block;
+  position: relative;
+  width: 1208px;
+  background: #000000;
+  border: 2px solid rgba(242,229,204,0.85);
+  padding: 32px 32px 28px;
+  font-family: "LG Smart UI", "Roboto", "Helvetica Neue", Arial, sans-serif;
+  color: #F2E5CC;
+  text-align: left;
+  -webkit-user-select: none;
+  -moz-user-select: none;
+  -ms-user-select: none;
+  user-select: none;
+}
+.osk,
+.osk * {
+  box-sizing: border-box;
+}
+
+/* ---------- заголовок ---------- */
+.osk-title {
+  height: 64px;
+  line-height: 64px;
+  margin-bottom: 10px;
+  overflow: hidden;
+  font-family: "Potato Display", "LG Smart UI", "Roboto", Arial, sans-serif;
+  font-size: 34px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-align: center;
+  white-space: nowrap;
+  color: #F2E5CC;
+}
+
+/* ---------- поле ввода ---------- */
+.osk-input-section {
+  margin-bottom: 20px;
+}
+.osk-value {
+  height: 88px;
+  line-height: 88px;
+  padding: 0 24px;
+  background: #F2E5CC;
+  color: #171009;
+  font-size: 46px;
+  letter-spacing: 0.01em;
+  white-space: pre;
+  overflow: hidden;
+}
+.osk-placeholder {
+  color: rgba(23,16,9,0.45);
+}
+.osk-caret {
+  display: inline-block;
+  width: 3px;
+  height: 54px;
+  margin: 0 2px;
+  vertical-align: -11px;
+  background: #C89BF0;
+  -webkit-animation: osk-caret-blink 1s step-end infinite;
+  animation: osk-caret-blink 1s step-end infinite;
+}
+@-webkit-keyframes osk-caret-blink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0; }
+}
+@keyframes osk-caret-blink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0; }
+}
+
+/* ---------- сетка ---------- */
+.osk-grid {
+  display: block;
+}
+.osk-row {
+  display: block;
+  height: 80px;
+  white-space: nowrap;
+  font-size: 0;
+}
+
+.osk-key {
+  display: inline-block;
+  height: 72px;
+  line-height: 68px;
+  margin: 4px;
+  padding: 0;
+  overflow: hidden;
+  border: 2px solid #5A4A36;
+  background: #171009;
+  color: #F2E5CC;
+  font-family: "LG Smart UI", "Roboto", "Helvetica Neue", Arial, sans-serif;
+  font-size: 30px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-align: center;
+  vertical-align: top;
+  white-space: nowrap;
+  cursor: pointer;
+  outline: none;
+}
+/* width = length*76 - 8 (зазор 4+4); см. KEY_UNIT/KEY_GAP в js/osk.js */
+.osk-key-len-1 { width: 68px; }
+.osk-key-len-2 { width: 144px; }
+.osk-key-len-3 { width: 220px; }
+.osk-key-len-4 { width: 296px; }
+.osk-key-len-5 { width: 372px; }
+.osk-key-len-6 { width: 448px; }
+
+/* ---------- цвета клавиш ---------- */
+.osk-key-color-letter {
+  background: #171009;
+  border-color: #5A4A36;
+  color: #F2E5CC;
+}
+.osk-key-color-symbol {
+  background: #1D150D;
+  border-color: #6B5A44;
+  color: #F2E5CC;
+}
+.osk-key-color-number {
+  background: #1D150D;
+  border-color: #9C876D;
+  color: #F2E5CC;
+}
+.osk-key-color-toggle {
+  background: #22170C;
+  border-color: #C89BF0;
+  color: #C89BF0;
+}
+.osk-key-color-navigation {
+  background: #120C07;
+  border-color: #6B5A44;
+  color: #F2E5CC;
+}
+.osk-key-color-danger {
+  background: #1D150D;
+  border-color: #FFB454;
+  color: #FFB454;
+}
+.osk-key-color-success {
+  background: #171009;
+  border-color: #C89BF0;
+  color: #C89BF0;
+}
+.osk-key-color-warning {
+  background: #120C07;
+  border-color: #9C876D;
+  color: #9C876D;
+}
+.osk-key-color-disabled,
+.osk-key.is-disabled {
+  background: #0A0704;
+  border-color: #22170C;
+  color: #5A4A36;
+  cursor: default;
+}
+
+/* фокус — та же сплошная акцентная заливка, что у .hbtn/.search-input */
+.osk-key.is-selected {
+  background: #C89BF0;
+  border-color: #C89BF0;
+  color: #171009;
+  cursor: default;
+}
+
+/* ---------- modal ---------- */
+.osk-modal {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  margin: 0;
+  z-index: 1050;
+  -webkit-transform: translate(-50%, -50%);
+  transform: translate(-50%, -50%);
+}
+.osk-backdrop {
+  position: fixed;
+  left: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 1040;
+  background: rgba(0,0,0,0.78);
+}

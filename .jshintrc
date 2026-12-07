@@ -1,0 +1,54 @@
+{
+  "esversion": 5,
+  "browser": true,
+  "devel": true,
+  "undef": true,
+  "unused": "vars",
+  "-W014": true,
+  "-W018": true,
+  "-W107": true,
+  "-W120": true,
+  "globals": {
+    "__dirname": false,
+    "__filename": false,
+    "exports": false,
+    "module": false,
+    "process": false,
+    "require": false,
+    "OrbitApp": false,
+    "OrbitCatchup": false,
+    "OrbitEpg": false,
+    "OrbitEpgLive": false,
+    "OrbitFavorites": false,
+    "OrbitGuide": false,
+    "OrbitIcons": false,
+    "OrbitLuna": false,
+    "OrbitMsePlayer": false,
+    "OrbitPlaylist": false,
+    "OrbitReminders": false,
+    "OrbitRemote": false,
+    "OrbitSearch": false,
+    "OrbitXtream": false,
+    "ORBIT_CHANNELS": false,
+    "ORBIT_DEBUG": false,
+    "ORBIT_DEFAULT_PLAYLIST_URL": false,
+    "ORBIT_EPG_URL": false,
+    "ORBIT_XTREAM": false,
+    "PalmServiceBridge": false,
+    "webOS": false
+  },
+  "overrides": {
+    "tests/**/*.js": {
+      "esversion": 11,
+      "browser": false,
+      "node": true,
+      "unused": false
+    },
+    "tools/**/*.js": {
+      "esversion": 11,
+      "browser": false,
+      "node": true,
+      "unused": false
+    }
+  }
+}

@@ -765,11 +765,11 @@ function unitChecks(api) {
   contains('corsHeaders allows the companion token header',
     cors['Access-Control-Allow-Headers'], 'X-Companion-Token');
   contains('corsHeaders exposes ETag', cors['Access-Control-Expose-Headers'], 'ETag');
-  same('corsHeaders omits Vary for a wildcard', cors['Vary'], undefined);
+  same('corsHeaders omits Vary for a wildcard', cors.Vary, undefined);
   var specificCors = api.corsHeaders('http://tv.example');
   same('corsHeaders echoes a specific origin',
     specificCors['Access-Control-Allow-Origin'], 'http://tv.example');
-  same('corsHeaders sets Vary for a specific origin', specificCors['Vary'], 'Origin');
+  same('corsHeaders sets Vary for a specific origin', specificCors.Vary, 'Origin');
   same('resolveCorsOrigin default is empty', api.resolveCorsOrigin([], 'http://a'), '');
   same('resolveCorsOrigin null rule is empty', api.resolveCorsOrigin(null, 'http://a'), '');
   same('resolveCorsOrigin wildcard always matches', api.resolveCorsOrigin(['*'], undefined), '*');
@@ -797,10 +797,10 @@ function unitChecks(api) {
   same('sanitize keeps content-type', sanitized['content-type'],
     'application/xml; charset=utf-8');
   same('sanitize keeps cache-control', sanitized['cache-control'], 'public, max-age=60');
-  same('sanitize keeps expires', sanitized['expires'], 'Wed, 01 Jan 2025 00:01:00 GMT');
+  same('sanitize keeps expires', sanitized.expires, 'Wed, 01 Jan 2025 00:01:00 GMT');
   same('sanitize keeps last-modified', sanitized['last-modified'],
     'Wed, 01 Jan 2025 00:00:00 GMT');
-  same('sanitize keeps etag', sanitized['etag'], '"abc"');
+  same('sanitize keeps etag', sanitized.etag, '"abc"');
   same('sanitize drops content-encoding', sanitized['content-encoding'], undefined);
   same('sanitize drops set-cookie', sanitized['set-cookie'], undefined);
   same('sanitize drops transfer-encoding', sanitized['transfer-encoding'], undefined);
@@ -812,14 +812,14 @@ function unitChecks(api) {
     noCors['Access-Control-Allow-Origin'], undefined);
   var transformedHeaders = api.sanitizeUpstreamHeaders(upstreamFixture,
     { origin: '*', transformed: true });
-  same('sanitize drops etag for a transformed body', transformedHeaders['etag'], undefined);
+  same('sanitize drops etag for a transformed body', transformedHeaders.etag, undefined);
   same('sanitize drops last-modified for a transformed body',
     transformedHeaders['last-modified'], undefined);
   same('sanitize keeps cache-control for a transformed body',
     transformedHeaders['cache-control'], 'public, max-age=60');
   var mixedCase = api.sanitizeUpstreamHeaders({ 'Content-Type': 'text/plain', 'ETag': '"m"' });
   same('sanitize handles mixed-case header names',
-    [mixedCase['content-type'], mixedCase['etag']], ['text/plain', '"m"']);
+    [mixedCase['content-type'], mixedCase.etag], ['text/plain', '"m"']);
 
   /* redactUrl */
   var redacted = api.redactUrl('http://user:secret@example.com/e.xml?x=1');
@@ -948,7 +948,7 @@ async function fetchChecks(api, upstream) {
   same('fetchUpstream plain body',
     result.value && result.value.body.toString('utf8'), 'hello plain');
   same('fetchUpstream keeps upstream headers',
-    result.value && result.value.headers['etag'], '"v1"');
+    result.value && result.value.headers.etag, '"v1"');
   same('fetchUpstream marks an untransformed body',
     result.value && result.value.transformed, false);
 
@@ -1063,7 +1063,7 @@ async function integrationChecks(api, upstream, proxy) {
 
   var postHealth = await httpRequest(proxy.port, '/health', { method: 'POST' });
   same('POST /health -> 405', postHealth.status, 405);
-  contains('405 /health carries Allow: GET', postHealth.headers['allow'] || '', 'GET');
+  contains('405 /health carries Allow: GET', postHealth.headers.allow || '', 'GET');
 
   /* /plain */
   var plain = await getProxy(proxy, targetUrl(upstream.port, '/plain'));
@@ -1073,7 +1073,7 @@ async function integrationChecks(api, upstream, proxy) {
     'text/plain; charset=utf-8');
   same('proxy forwards last-modified', plain.headers['last-modified'],
     'Wed, 01 Jan 2025 00:00:00 GMT');
-  same('proxy forwards etag for an untransformed body', plain.headers['etag'], '"v1"');
+  same('proxy forwards etag for an untransformed body', plain.headers.etag, '"v1"');
   same('proxy adds CORS origin', plain.headers['access-control-allow-origin'], '*');
   same('proxy marks a first response MISS', plain.headers['x-companion-cache'], 'MISS');
   same('proxy drops content-encoding', plain.headers['content-encoding'], undefined);
@@ -1094,7 +1094,7 @@ async function integrationChecks(api, upstream, proxy) {
     gzipped.headers['content-encoding'], undefined);
   same('proxy keeps the content-type of a gzipped body',
     gzipped.headers['content-type'], 'text/plain; charset=utf-8');
-  same('proxy drops etag for a decompressed body', gzipped.headers['etag'], undefined);
+  same('proxy drops etag for a decompressed body', gzipped.headers.etag, undefined);
   same('proxy drops last-modified for a decompressed body',
     gzipped.headers['last-modified'], undefined);
 
@@ -1132,7 +1132,7 @@ async function integrationChecks(api, upstream, proxy) {
   contains('proxy serves a .xml.gz as XML', epg.headers['content-type'], 'application/xml');
   same('proxy drops content-encoding for sniffed gzip',
     epg.headers['content-encoding'], undefined);
-  same('proxy drops etag for a sniffed gzip file', epg.headers['etag'], undefined);
+  same('proxy drops etag for a sniffed gzip file', epg.headers.etag, undefined);
 
   /* redirects */
   var redirected = await getProxy(proxy, targetUrl(upstream.port, '/redirect'));
@@ -1228,7 +1228,7 @@ async function integrationChecks(api, upstream, proxy) {
   var post = await httpRequest(proxy.port, '/proxy?url=' +
     encodeURIComponent(targetUrl(upstream.port, '/plain')), { method: 'POST' });
   same('POST /proxy -> 405', post.status, 405);
-  contains('405 /proxy carries Allow: OPTIONS', post.headers['allow'] || '', 'OPTIONS');
+  contains('405 /proxy carries Allow: OPTIONS', post.headers.allow || '', 'OPTIONS');
   same('405 /proxy error code', jsonBody(post) && jsonBody(post).error, 'method_not_allowed');
 
   /* кеш: MISS -> HIT -> TTL -> MISS (часы подменены, без sleep) */
@@ -1360,7 +1360,7 @@ async function serverOptionChecks(api, serverApi, upstream) {
       { headers: { Origin: 'http://tv.example' } });
     same('CORS echoes an allowlisted origin',
       allowed.headers['access-control-allow-origin'], 'http://tv.example');
-    same('CORS sets Vary for a specific origin', allowed.headers['vary'], 'Origin');
+    same('CORS sets Vary for a specific origin', allowed.headers.vary, 'Origin');
     var foreign = await httpRequest(proxy.port, '/health',
       { headers: { Origin: 'http://evil.example' } });
     same('CORS ignores a foreign origin',

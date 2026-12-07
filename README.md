@@ -14,6 +14,8 @@ css/style.css          вёрстка и дизайн-язык (без CSS-пе�
 css/guide.css          полноэкранная EPG-сетка
 js/channels.js         КОНФИГ КАНАЛОВ + ORBIT_EPG_URL / ORBIT_XTREAM
 js/app.js              ядро: плеер, фокус-машина, интеграция всех модулей
+js/mseplayer.js        HLS через MSE: ленивый hls.js, ошибки/retry, teardown
+js/vendor/hls.min.js   hls.js 0.14.17 UMD (Apache-2.0), грузится только для MSE
 js/luna.js             мост PalmServiceBridge (request/subscribe/launch)
 js/remote.js           карта кодов пульта LG -> имена действий
 js/playlist.js         парсер M3U: tvg-*, catchup-*, EXTVLCOPT, EXTGRP
@@ -26,7 +28,7 @@ js/search.js           поиск по каналам (ES5, ранжирован
 js/favorites.js        избранное в localStorage (схема с версией)
 js/reminders.js        напоминания о передачах (due/fired, без дублей)
 js/icons.js            иконочный набор (Lucide: ISC + MIT для Feather-иконок)
-assets/logos/          логотипы каналов (ntv.png; запись НТВ выключена)
+assets/logos/          логотипы каналов (ntv.png; НТВ включён через MSE)
 assets/mascot.svg      маскот (векторная реконструкция из макета)
 assets/appicon/        icon-80 / icon-130 для webOS
 assets/playlists/      образец M3U: демо/тестовые потоки и пример формата
@@ -44,7 +46,8 @@ tests/companion.test.js 307 проверок LAN-прокси
 tests/luna.test.js    72 проверки моста PalmServiceBridge
 tests/remote.test.js  43 проверки карты кодов пульта
 tests/app-integration.test.js 52 проверки сквозной интеграции (плейлист↔каналы, EPG anchor)
-tests/dom.smoke.js    274 проверки живого DOM (jsdom): пульт + интеграция
+tests/mseplayer.test.js 170 проверок MSE-движка (hls.js подменён, без jsdom)
+tests/dom.smoke.js    370 проверок живого DOM (jsdom): пульт + интеграция
 tools/build_ipk.py     сборка .ipk без ares-cli (ar + два tar.gz)
 tools/companion/       опциональный LAN-прокси (dev, в .ipk не входит)
 tools/make_appicons.py перегенерация иконок из mascot.svg
@@ -579,41 +582,84 @@ window.ORBIT_EPG_URL = 'http://192.168.1.10:4567/proxy?url=' +
 
 ## 7. Потоки по умолчанию
 
-В списке сейчас **шесть** каналов: три демо и три диагностических. НТВ в
-поставку не входит (см. ниже).
+В списке сейчас **восемнадцать** каналов: три демо, НТВ, одиннадцать
+проверенных прямых каналов и три диагностических. Порядок карточек совпадает
+с номерами: 1–15, затем 91–93.
 
-| Канал | Качество в `streams` | Поток | mp4-фолбэк |
-|---|---|---|---|
-| DEMO BBB (`demo1`) | 720 | `test-streams.mux.dev/x36xhzz/url_0/...m3u8` (media) | MDN `flower.mp4` |
-| DEMO BIPBOP (`demo2`) | 720 | Apple `bipbop_4x3/gear4` (TS, без EXT-X-MEDIA) | MDN `flower.mp4` |
-| DEMO TOS (`demo3`) | 720 | Unified Streaming ToS (TS, без EXT-X-MEDIA) | test-videos 1MB |
-| ТЕСТ 1 master (`test1`, №91) | 1080 | `test-streams.mux.dev/x36xhzz/x36xhzz.m3u8` (master; в эмуляторе ошибка 3) | — |
-| ТЕСТ 2 media (`test2`, №92) | 720 | `test-streams.mux.dev/x36xhzz/url_0/...m3u8` (media; играет) | — |
-| ТЕСТ 3 живой HLS (`test3`, №93) | 720 | `demo.unified-streaming.com/k8s/live/...` (master; в эмуляторе ошибка 4) | — |
+| № | Канал | Группа | Качество в `streams` | Поток | mp4-фолбэк |
+|---|---|---|---|---|---|
+| 1 | DEMO BBB (`demo1`) | Тест | 720 | `test-streams.mux.dev/x36xhzz/url_0/...m3u8` (media) | MDN `flower.mp4` |
+| 2 | DEMO BIPBOP (`demo2`) | Тест | 720 | Apple `bipbop_4x3/gear4` (TS, без EXT-X-MEDIA) | MDN `flower.mp4` |
+| 3 | DEMO TOS (`demo3`) | Тест | 720 | Unified Streaming ToS (TS, без EXT-X-MEDIA) | test-videos 1MB |
+| 4 | НТВ (`ntv`) | Федеральные | 480/576/720/1080 | `cdn.ntv.ru/ntv0_hd/tracks-v{4,3,2,1}a1/mono.m3u8` — только через MSE (`engine: 'mse'`) | — |
+| 5 | DW English (`dw-en`) | Новости | 720 | `dwamdstream102.akamaized.net/.../streamPlaylist.m3u8` | — |
+| 6 | France 24 (`france24-en`) | Новости | 720 | `live.france24.com/.../F24_EN_HI_HLS/master_5000.m3u8` (media без `RESOLUTION`) | — |
+| 7 | Al Jazeera English (`aljazeera-en`) | Новости | 720 | `amg00222-...amagi.tv/aljazeera-noscte/playlist720P.m3u8` | — |
+| 8 | Bloomberg TV (`bloomberg`) | Новости | 720 | `liveproduseast.global.ssl.fastly.net/.../Source-USTV-...-live.m3u8` | — |
+| 9 | CGTN English (`cgtn-en`) | Новости | 1080 | `english-livebkali.cgtn.com/live/encgtn_0.m3u8` | — |
+| 10 | CNBC UK (`cnbc-uk`) | Новости | 720 | `amg01079-...playouts.now.amagi.tv/playlist720_p.m3u8` | — |
+| 11 | NHK World-Japan (`nhk-world`) | Новости | 720 | `nhk.lls.pbs.org/index_720p.m3u8` | — |
+| 12 | Red Bull TV (`redbull-tv`) | Спорт | 1080 | `rbmn-live.akamaized.net/.../master_6660.m3u8` | — |
+| 13 | RT Documentary (`rt-doc`) | Документальные | 540 | `rt-rtd.rttv.com/live/rtdoc/playlist_1600Kb.m3u8` | — |
+| 14 | RT DE (`rt-de`) | Новости | 720 | `rt-ger.rttv.com/live/rtdeutsch/playlist_2500Kb.m3u8` | — |
+| 15 | Euronews English (`euronews-en`) | Новости | 720 | `a-cdn.klowdtv.com/live3/euronews_720p/chunks.m3u8` | — |
+| 91 | ТЕСТ 1 master (`test1`) | Диагностика | 1080 | `test-streams.mux.dev/x36xhzz/x36xhzz.m3u8` (master; в эмуляторе ошибка 3) | — |
+| 92 | ТЕСТ 2 media (`test2`) | Диагностика | 720 | `test-streams.mux.dev/x36xhzz/url_0/...m3u8` (media; играет) | — |
+| 93 | ТЕСТ 3 живой HLS (`test3`) | Диагностика | 720 | `demo.unified-streaming.com/k8s/live/...` (master; в эмуляторе ошибка 4) | — |
 
-У демо-каналов по одному потоку 720p: 480/1080 в меню честно помечаются
-недоступными, а выбор другого качества пишет «У канала один поток», а не
-делает вид, что переключило. Сторож первого кадра — 45 с (у зарубежных CDN
-цель сегмента 21 с, нативному HLS нужно набрать буфер из нескольких сегментов).
+Одиннадцать каналов №5–15 добавлены 2026-12-07 по проверке на эмуляторе
+webOS 3.0 тем же медиаэлементом, что и на телевизоре: `loadstart` →
+`loadedmetadata` → `loadeddata` → `canplay` (`readyState 4`) → `playing`,
+`error` нет. TRT World не добавлен: `canplay`, затем `error 3` (сбой
+декодера). У DW в плейлисте стоит `#EXT-X-KEY:METHOD=NONE` — это отсутствие
+шифрования, а не ошибка; URL оставлен как есть. У France 24 плейлист media
+без `RESOLUTION`, ключ `720` — тег «HI» отдаёт 5 Мбит/с 720p.
 
-### Почему НТВ выключен
+У демо-каналов и у новых прямых каналов по одному потоку: качества, которых
+у адреса нет, в меню помечаются `is-off`, и выбор такой пилюли показывает
+«Качество … недоступно», а не перезапускает поток. Сторож первого кадра — 45 с
+(у зарубежных CDN цель сегмента 21 с, нативному HLS нужно набрать буфер из
+нескольких сегментов).
 
-Запись `ntv` в `js/channels.js` закомментирована: медиаэлемент webOS 3.0 не
-может напрямую забрать поток с `cdn.ntv.ru`. Проверено 2026-12-07: все пять
-адресов из комментария в `js/channels.js` отвечают 200 (206 с `Range`) тому же
-профилю, что шлёт медиаэлемент, а XHR из страницы приложения получает 200 и
-читает тело. Но `<video>` по-прежнему стоит на `loadstart`: `readyState 0`,
-`networkState 2`, `error` нет — точно так же выглядит и плейлист, отдающий 404,
-то есть stall скрывает любую ошибку загрузки. Gzip, TLS и `Referer` исключены;
-ломается собственный fetch медиаэлемента. Байтовый relay (`tools/companion`,
-отдаёт телевизору плейлист и сегменты) проверен: канал играет, `readyState 4`,
-буфер 60 с. Поэтому НТВ остаётся выключенным, а возвращать его нужно через
-LAN-relay, а не прокси с `Referer`. Подробный замер — в комментарии в начале
-`js/channels.js`; `assets/logos/ntv.png` оставлен на будущее.
+### НТВ: MSE вместо нативного HLS
 
-Демо-каналы нужны, чтобы карусель и меню качества были проверяемы сразу после установки.
-Логотипов у них нет намеренно: это штажная проверка текстового фолбэка карточки.
-Удаляйте их свободно.
+Медиаэлемент webOS 3.0 не может напрямую забрать поток с `cdn.ntv.ru`.
+Проверено 2026-12-07: адреса отвечают 200 (206 с `Range`) тому же профилю, что
+шлёт медиаэлемент, а XHR из страницы приложения получает 200 и читает тело. Но
+`<video>` стоит на `loadstart`: `readyState 0`, `networkState 2`, `error` нет —
+точно так же выглядит и плейлист, отдающий 404, то есть stall скрывает любую
+ошибку загрузки. Gzip, TLS и `Referer` исключены; ломается собственный fetch
+медиаэлемента.
+
+Поэтому у записи `ntv` стоит `engine: 'mse'`: `js/app.js` отдаёт такой канал
+`js/mseplayer.js`, который лениво подключает `js/vendor/hls.min.js` (hls.js
+0.14.17, Apache-2.0) и качает HLS через XHR самой страницы, кормя сегменты в
+`MediaSource`. На телевизоре это проверено: `MANIFEST_PARSED` за 325 мс,
+`readyState 4`, `currentTime` 6.1 → 27.1 с, 528 декодированных кадров, буфер
+12 → 42 с, ноль ошибок. Прокси и LAN-relay не нужны.
+
+Потоки — готовые media-плейлисты (не `index.m3u8`: в master есть
+`EXT-X-MEDIA`, на котором нативный HLS зависает, а hls.js для одного варианта
+master не нужен):
+
+| Ключ | Разрешение | URL |
+|---|---|---|
+| `1080` | 1920x1080 | `https://cdn.ntv.ru/ntv0_hd/tracks-v1a1/mono.m3u8` |
+| `720` | 1280x720 | `https://cdn.ntv.ru/ntv0_hd/tracks-v2a1/mono.m3u8` |
+| `576` | 1024x576 | `https://cdn.ntv.ru/ntv0_hd/tracks-v3a1/mono.m3u8` |
+| `480` | 854x480 | `https://cdn.ntv.ru/ntv0_hd/tracks-v4a1/mono.m3u8` |
+
+Смена качества у MSE-канала идёт тем же путём, что у нативных: резолвер берёт
+URL из `streams`, hls.js перезапускается. Fatal-ошибки hls.js (после двух
+сетевых и одной медиа-попытки) уходят в общую карточку «Сигнал потерян» и
+кнопку «ПОВТОРИТЬ»; отсутствие vendor-скрипта или `MediaSource` показывает ту
+же карточку с настоящей причиной, а не молчаливый спиннер.
+
+Демо-каналы нужны, чтобы карусель и меню качества были проверяемы сразу после
+установки. Логотипов у демо и у каналов №5–15 нет намеренно: это штатная
+проверка текстового фолбэка карточки. У НТВ логотип есть
+(`assets/logos/ntv.png`), поэтому его карточка проверяет ветку `img.card-logo`.
+Демо и диагностику можно удалять свободно.
 
 ---
 
@@ -633,6 +679,7 @@ node tests/reminders.test.js ./js/reminders.js --self-test
 node tests/companion.test.js --self-test
 node tests/luna.test.js ./js/luna.js --self-test
 node tests/remote.test.js ./js/remote.js --self-test
+node tests/mseplayer.test.js ./js/mseplayer.js --self-test
 
 # 2) живой DOM: экраны, зоны фокуса, пульт, меню качества, mute,
 #    анимации, «Сигнал потерян», автоскрытие, достижимость кнопок,
@@ -671,10 +718,11 @@ python tools/build_ipk.py --list
 | companion | 307 | 29 |
 | luna | 72 | 9 |
 | remote | 43 | 7 |
+| mseplayer | 170 | 14 |
 | app-integration | 52 | 6 |
-| **модульные, всего** | **1971** | **403** |
-| DOM (jsdom) | 274 | 11 |
-| **JS, всего** | **2245** | **414** |
+| **модульные, всего** | **2141** | **417** |
+| DOM (jsdom) | 370 | 15 |
+| **JS, всего** | **2511** | **432** |
 | пакет (`test_ipk.py`) | 23 | 23 |
 
 `_shots/` — рендеры четырёх экранов (Chrome headless, 1920×1080) от 2026-11-26;
@@ -687,8 +735,31 @@ python tools/build_ipk.py --list
 
 | задание | когда | что делает |
 |---|---|---|
-| `test` | каждый push и pull request | 12 модульных наборов с `--self-test`, jsdom-наборы `dom.smoke` и `app-integration`, сборка `.ipk` в temp + `test_ipk.py --self-test`; `.ipk` сохраняется артефактом |
+| `test` | каждый push и pull request | линт-гейт (ESLint, JSHint, Ruff, Pylint), 13 модульных наборов с `--self-test`, jsdom-наборы `dom.smoke` и `app-integration`, сборка `.ipk` в temp + `test_ipk.py --self-test`; `.ipk` сохраняется артефактом |
 | `release` | push в `main` и ручной запуск | собирает `.ipk` из коммита и публикует GitHub Release `v<version>` с файлом, sha256/md5 и готовым блоком `ipkHash` для HBC |
+
+### Линт-гейт
+
+Те же четыре линтера проверяются в CI до тестов; локально их запускает
+`tools/lint.py`:
+
+```bash
+npm install --prefix .lint eslint@8.57.1 jshint@2.13.6 --no-audit --no-fund
+python -m pip install --user ruff==0.17.6 pylint==4.1.5
+python tools/lint.py
+```
+
+| линтер | версия | конфиг | что проверяет |
+|---|---|---|---|
+| ESLint | 8.57.1 | `.eslintrc.json` | `eslint:recommended`; ES5 для `js/**`, Node — для `tests/**` и `tools/**`; `--max-warnings 0` |
+| JSHint | 2.13.6 | `.jshintrc`, `.jshintignore` | ES5, `undef`, общие глобалы модулей `Orbit*` |
+| Ruff | 0.17.6 | `ruff.toml` | Python 3.13, набор E/F/W/I, строки до 120 |
+| Pylint | 4.1.5 | `pylintrc` | только ошибки (E): синтаксис, импорты, имена |
+
+`tools/lint.py` возвращает 0, только если чисты все четыре линтера. JS-пакет
+ставится в `.lint/` (в git не попадает); CI ставит те же версии во временный
+каталог. `js/vendor/**`, `dist/**`, `_shots/**`, `assets/**` и
+`review-reports-*` исключены из линта.
 
 Версия берётся из `appinfo.json`: подняли её и запушили в `main` — появился новый релиз. Релиз с уже существующей версией повторно не создаётся; ручной запуск с `force_release` перезаливает файл в существующий релиз (`gh release upload --clobber`). `dist/` в git не хранится — релизный `.ipk` собирается CI из источника.
 
@@ -696,7 +767,13 @@ python tools/build_ipk.py --list
 
 * Только ES5: `var`, обычные `function`. Статический скан всех `js/*.js` не находит
   ни `let/const`, ни стрелок, ни шаблонных строк, ни `Promise`/`fetch`, ни `class`.
-* Никаких библиотек: HLS играет нативный `<video>` webOS 3.0.
+  Единственное исключение — вендорный `js/vendor/hls.min.js`: это готовый
+  ES5-UMD-сборник hls.js 0.14.17, он не наш код и подключается только для
+  каналов с `engine: 'mse'`.
+* HLS играет нативный `<video>` webOS 3.0. Для CDN, который нативный fetch не
+  тянет (НТВ), есть один MSE-путь: `js/mseplayer.js` + hls.js. Других
+  библиотек и движков нет; hls.min.js грузится лениво и только при первом
+  MSE-канале.
 * Сеть запрашивается только через `XMLHttpRequest`: `js/app.js`
   (`loadPlaylistFromUrl`), `js/epglive.js` (XMLTV) и `js/xtream.js`
   (`player_api.php`). `js/playlist.js` — чистый парсер, XHR в нём нет.
@@ -728,7 +805,7 @@ python tools/build_ipk.py --list
    подключается кодом или конфигом, как описано в 5.2. В поиске системная
    клавиатура webOS уже используется.
 3. Карусель не имеет «страничного» прыжка — только по одной карточке (для текущих
-   6 каналов этого достаточно; при больших списках добавьте шаг в `nav()`).
+   18 каналов этого достаточно; при больших списках добавьте шаг в `nav()`).
 4. EPG ограничен окном `−6 ч … +24 ч` и 24 передачами на канал: это осознанный
    компромисс по памяти Chromium 38. Глобального лимита нет, поэтому программа
    есть у всех каналов плейлиста, а не только у первых в XMLTV. В кеш пишется

@@ -78,7 +78,6 @@ function loadModule(source) {
 var P1_START = Date.UTC(2026, 10, 29, 6, 0, 0);
 var P1_STOP = Date.UTC(2026, 10, 29, 7, 0, 0);
 var P2_START = P1_STOP;
-var P2_STOP = Date.UTC(2026, 10, 29, 8, 0, 0);
 var P3_START = Date.UTC(2026, 10, 29, 8, 30, 0);
 var P3_STOP = Date.UTC(2026, 10, 29, 9, 0, 0);
 
@@ -253,6 +252,82 @@ var ZERO_XML = [
   '</tv>'
 ].join('');
 
+/* --- богатые поля XMLTV (порт TiviBro progFlag/withSub) ------------------ */
+var RICH_XML = [
+  '<tv><channel id="r"><display-name>R</display-name></channel>',
+  '<programme channel="r" start="20261129120000 +0000" stop="20261129130000 +0000">',
+  '<title>College Football</title>',
+  '<sub-title>Dartmouth at Princeton</sub-title>',
+  '<episode-num system="xmltv_ns">0.4.</episode-num>',
+  '<new/>',
+  '</programme>',
+  '<programme channel="r" start="20261129130000 +0000" stop="20261129140000 +0000">',
+  '<title>Дневник</title>',
+  '<sub-title>Выпуск 5</sub-title>',
+  '<episode-num system="onscreen">S01E02</episode-num>',
+  '<live/>',
+  '</programme>',
+  '<programme channel="r" start="20261129140000 +0000" stop="20261129150000 +0000">',
+  '<title>Film</title>',
+  '<episode-num system="xmltv_ns">.12.</episode-num>',
+  '<premiere/>',
+  '</programme>',
+  '<programme channel="r" start="20261129150000 +0000" stop="20261129160000 +0000">',
+  '<title>Old</title>',
+  '<previously-shown start="20200101000000 +0000"/>',
+  '</programme>',
+  '</tv>'
+].join('');
+
+function subProgramme(index, title, subTitle) {
+  var start = xmltvStamp(Date.UTC(2026, 10, 29, 12 + index, 0, 0));
+  var stop = xmltvStamp(Date.UTC(2026, 10, 29, 13 + index, 0, 0));
+  return '<programme channel="m" start="' + start + '" stop="' + stop + '">' +
+    '<title>' + title + '</title><sub-title>' + subTitle + '</sub-title></programme>';
+}
+
+var SUB_MERGE_XML = '<tv><channel id="m"><display-name>M</display-name></channel>' +
+  subProgramme(0, 'NFL Football [HD]', 'Dartmouth at Princeton') +
+  subProgramme(1, 'Football', 'A vs. B') +
+  subProgramme(2, 'Basketball', 'Barcelona @ Real Madrid') +
+  subProgramme(3, 'Football', 'Just a show') +
+  subProgramme(4, 'Football', 'A at ' + new Array(82).join('B')) +
+  subProgramme(5, 'Football: A at B', 'A at B') +
+  subProgramme(6, 'News', 'A at B') +
+  '</tv>';
+
+function episodeProgramme(index, inner) {
+  var start = xmltvStamp(Date.UTC(2026, 10, 29, 12 + index, 0, 0));
+  var stop = xmltvStamp(Date.UTC(2026, 10, 29, 13 + index, 0, 0));
+  return '<programme channel="e" start="' + start + '" stop="' + stop + '">' +
+    '<title>E' + index + '</title>' + inner + '</programme>';
+}
+
+var EPISODE_XML = '<tv><channel id="e"><display-name>E</display-name></channel>' +
+  episodeProgramme(0, '<episode-num system="xmltv_ns">0.5.</episode-num>') +
+  episodeProgramme(1, '<episode-num system="xmltv_ns">.12.</episode-num>') +
+  episodeProgramme(2, '<episode-num system="xmltv_ns">2.</episode-num>') +
+  episodeProgramme(3, '<episode-num system="xmltv_ns">1..</episode-num>') +
+  episodeProgramme(4, '<episode-num system="xmltv_ns">0.5.0/2</episode-num>') +
+  episodeProgramme(5, '<episode-num system="onscreen">E07</episode-num>') +
+  episodeProgramme(6, '<episode-num system="onscreen">Ep. 7</episode-num>') +
+  episodeProgramme(7, '<episode-num system="onscreen">S01E02</episode-num>' +
+    '<episode-num system="xmltv_ns">5.5.</episode-num>') +
+  episodeProgramme(8, '<episode-num system="onscreen">garbage</episode-num>' +
+    '<episode-num system="xmltv_ns">1.1.</episode-num>') +
+  episodeProgramme(9, '<episode-num system="xmltv_ns"></episode-num>') +
+  '</tv>';
+
+/* Переходы на летнее/зимнее время в Европе: 29.03.2026 и 25.10.2026. */
+var DST_SPRING_XML = [
+  '<tv><programme channel="d" start="20260329013000 +0100" stop="20260329023000 +0100">',
+  '<title>Spring</title></programme></tv>'
+].join('');
+var DST_AUTUMN_XML = [
+  '<tv><programme channel="d" start="20261025023000 +0200" stop="20261025033000 +0200">',
+  '<title>Autumn</title></programme></tv>'
+].join('');
+
 /* ---------------------------------------------------------------------------
  * Набор проверок. Возвращает счётчики; печать — только в обычном режиме.
  * ------------------------------------------------------------------------ */
@@ -263,7 +338,8 @@ function runSuite(epg) {
   failures = [];
 
   var api = ['parseUrlTvg', 'parseXmltv', 'parseXmltvDate', 'matchChannelId',
-    'nowNext', 'programmesFor', 'decodeEntities'];
+    'nowNext', 'programmesFor', 'decodeEntities', 'setSourceOffset',
+    'sourceOffset', 'clearSourceOffsets', 'formatOffset'];
   var index;
   for (index = 0; index < api.length; index++) {
     check(epg && typeof epg[api[index]] === 'function',
@@ -549,6 +625,121 @@ function runSuite(epg) {
   same('zero-length programme at from is kept', zeroFrom.programmes.length, 1);
   same('zero-length programme at from keeps its title', zeroFrom.programmes[0].title, 'Zero');
 
+  /* --- 5b. богатые поля XMLTV -------------------------------------------- */
+  var rich = epg.parseXmltv(RICH_XML);
+  same('rich: sub-title parses', rich.programmes[0].subTitle, 'Dartmouth at Princeton');
+  same('rich: sports sub-title merged into the title',
+    rich.programmes[0].title, 'College Football: Dartmouth at Princeton');
+  same('rich: xmltv_ns is zero-based', rich.programmes[0].episode, 'S1 E5');
+  same('rich: new flag',
+    [rich.programmes[0].isNew, rich.programmes[0].isLive,
+      rich.programmes[0].isPremiere, rich.programmes[0].isRepeat],
+    [true, false, false, false]);
+  same('rich: non-sports sub-title kept but not merged',
+    [rich.programmes[1].title, rich.programmes[1].subTitle], ['Дневник', 'Выпуск 5']);
+  same('rich: onscreen episode', rich.programmes[1].episode, 'S1 E2');
+  same('rich: live flag', rich.programmes[1].isLive, true);
+  same('rich: xmltv_ns missing season -> E only', rich.programmes[2].episode, 'E13');
+  same('rich: premiere flag', rich.programmes[2].isPremiere, true);
+  same('rich: previously-shown -> repeat', rich.programmes[3].isRepeat, true);
+  same('rich: absent flags are false',
+    [rich.programmes[3].isNew, rich.programmes[3].isLive, rich.programmes[3].isPremiere],
+    [false, false, false]);
+  same('rich: absent fields are empty strings',
+    [rich.programmes[3].subTitle, rich.programmes[3].episode], ['', '']);
+
+  var merged = epg.parseXmltv(SUB_MERGE_XML);
+  same('sub-title merge: bracket suffix preserved', merged.programmes[0].title,
+    'NFL Football: Dartmouth at Princeton [HD]');
+  same('sub-title merge: vs.', merged.programmes[1].title, 'Football: A vs. B');
+  same('sub-title merge: @', merged.programmes[2].title,
+    'Basketball: Barcelona @ Real Madrid');
+  same('sub-title merge: needs a game marker in the sub-title',
+    merged.programmes[3].title, 'Football');
+  same('sub-title merge: 80-char cap', merged.programmes[4].title, 'Football');
+  same('sub-title merge: existing text not duplicated',
+    merged.programmes[5].title, 'Football: A at B');
+  same('sub-title merge: non-game title untouched', merged.programmes[6].title, 'News');
+
+  var episodes = epg.parseXmltv(EPISODE_XML);
+  var episodeText = [];
+  for (index = 0; index < episodes.programmes.length; index++) {
+    episodeText.push(episodes.programmes[index].episode);
+  }
+  same('episode-num: xmltv_ns and onscreen forms', episodeText,
+    ['S1 E6', 'E13', 'S3', 'S2', 'S1 E6', 'E7', 'E7', 'S1 E2', 'S2 E2', '']);
+
+  /* --- 5c. сдвиг времени источника --------------------------------------- */
+  var shiftedForward = epg.parseXmltv(XMLTV, { offsetMinutes: 120 });
+  same('offset: +2h start', shiftedForward.programmes[0].start, P1_START + 7200000);
+  same('offset: +2h stop', shiftedForward.programmes[0].stop, P1_STOP + 7200000);
+  same('offset: duration unchanged',
+    shiftedForward.programmes[0].stop - shiftedForward.programmes[0].start, 3600000);
+  var shiftedBack = epg.parseXmltv(XMLTV, { offsetMinutes: -30 });
+  same('offset: -30 min',
+    [shiftedBack.programmes[0].start, shiftedBack.programmes[0].stop],
+    [P1_START - 1800000, P1_STOP - 1800000]);
+  same('offset: numeric string accepted',
+    epg.parseXmltv(XMLTV, { offsetMinutes: '120' }).programmes[0].start,
+    P1_START + 7200000);
+  same('offset: junk means no shift',
+    epg.parseXmltv(XMLTV, { offsetMinutes: 'junk' }).programmes[0].start, P1_START);
+
+  /* Сдвиг применяется до фильтра по окну: без него та же граница режет P1,
+     со сдвигом — нет. Иначе «сейчас» и кеш живут в чужом поясе. */
+  var offsetWindow = epg.parseXmltv(XMLTV, {
+    offsetMinutes: 120,
+    from: P1_START + 5400000,
+    to: P1_START + 14400000
+  });
+  same('offset: applied before the window filter',
+    [offsetWindow.programmes[0].title, offsetWindow.programmes[0].start],
+    ['Morning News', P1_START + 7200000]);
+  same('offset: without a shift the same window starts later',
+    epg.parseXmltv(XMLTV, { from: P1_START + 5400000, to: P1_START + 14400000 })
+      .programmes[0].title, 'Дневник');
+
+  /* DST: сдвиг — фиксированные минуты, а не пересчёт местной зоны. */
+  var dstSpring = epg.parseXmltv(DST_SPRING_XML, { offsetMinutes: 60 }).programmes[0];
+  same('offset: spring-forward boundary', [dstSpring.start, dstSpring.stop],
+    [Date.UTC(2026, 2, 29, 1, 30), Date.UTC(2026, 2, 29, 2, 30)]);
+  var dstAutumn = epg.parseXmltv(DST_AUTUMN_XML, { offsetMinutes: -60 }).programmes[0];
+  same('offset: fall-back boundary', [dstAutumn.start, dstAutumn.stop],
+    [Date.UTC(2026, 9, 24, 23, 30), Date.UTC(2026, 9, 25, 0, 30)]);
+
+  /* Карта «источник -> минуты». */
+  epg.clearSourceOffsets();
+  same('offset map: default zero', epg.sourceOffset('https://epg.example/a.xml'), 0);
+  truthy('offset map: set returns true',
+    epg.setSourceOffset('https://epg.example/a.xml', 90));
+  same('offset map: lookup trims the URL',
+    epg.sourceOffset('  https://epg.example/a.xml  '), 90);
+  same('offset map: applied by sourceUrl',
+    epg.parseXmltv(XMLTV, { sourceUrl: 'https://epg.example/a.xml' }).programmes[0].start,
+    P1_START + 5400000);
+  same('offset map: explicit offsetMinutes wins',
+    epg.parseXmltv(XMLTV, {
+      sourceUrl: 'https://epg.example/a.xml', offsetMinutes: -30
+    }).programmes[0].start, P1_START - 1800000);
+  same('offset map: options.offsets beats the registry',
+    epg.parseXmltv(XMLTV, {
+      sourceUrl: 'https://epg.example/a.xml',
+      offsets: { 'https://epg.example/a.xml': 60 }
+    }).programmes[0].start, P1_START + 3600000);
+  epg.setSourceOffset('https://epg.example/a.xml', -30);
+  same('offset map: a changed offset moves the programme (cache key)',
+    epg.parseXmltv(XMLTV, { sourceUrl: 'https://epg.example/a.xml' }).programmes[0].start,
+    P1_START - 1800000);
+  same('offset map: empty URL is rejected', epg.setSourceOffset('  ', 60), false);
+  epg.clearSourceOffsets();
+  same('offset map: clear resets', epg.sourceOffset('https://epg.example/a.xml'), 0);
+
+  same('formatOffset: zero', epg.formatOffset(0), '0');
+  same('formatOffset: +2 h', epg.formatOffset(120), '+2 ч');
+  same('formatOffset: -30 min', epg.formatOffset(-30), '-30 мин');
+  same('formatOffset: hours and minutes', epg.formatOffset(90), '+1 ч 30 мин');
+  same('formatOffset: junk is zero', epg.formatOffset('x'), '0');
+
   /* --- 6. мусор и усечённый XML ----------------------------------------- */
   var mal = epg.parseXmltv(MALFORMED_XML);
   same('malformed programmes: only the valid one kept', mal.programmes.length, 1);
@@ -816,6 +1007,111 @@ var MUTATIONS = [
     name: 'icons inside rating blocks taken as programme icons',
     search: 'if (!insideRatingBlock(body, open)) {',
     replace: 'if (true) {'
+  },
+  {
+    name: 'sub-title merged into any title, not only sports',
+    search: 'if (!title || !subTitle || !GAME_TITLE_PATTERN.test(title)) {',
+    replace: 'if (!title || !subTitle) {'
+  },
+  {
+    name: 'merged title drops the sub-title',
+    search: "return parts[1] + ': ' + subTitle + (parts[2] || '');",
+    replace: "return parts[1] + (parts[2] || '');"
+  },
+  {
+    name: 'sub-title length cap removed',
+    search: "if (subTitle.length > 80 || !GAME_SUBTITLE_PATTERN.test(' ' + subTitle + ' ')) {",
+    replace: "if (!GAME_SUBTITLE_PATTERN.test(' ' + subTitle + ' ')) {"
+  },
+  {
+    name: 'sub-title duplicated into a title that already has it',
+    search: 'if (title.indexOf(subTitle) >= 0) {',
+    replace: 'if (false) {'
+  },
+  {
+    name: 'onscreen episode ignored',
+    search: "if (numbers[index].system === 'onscreen') {",
+    replace: 'if (false) {'
+  },
+  {
+    name: 'xmltv_ns season is not zero-based',
+    search: "return 'S' + (season + 1) + (episode < 0 ? '' : ' E' + (episode + 1));",
+    replace: "return 'S' + season + (episode < 0 ? '' : ' E' + (episode + 1));"
+  },
+  {
+    name: 'xmltv_ns episode-only is not zero-based',
+    search: "return episode < 0 ? '' : 'E' + (episode + 1);",
+    replace: "return episode < 0 ? '' : 'E' + episode;"
+  },
+  {
+    name: 'new flag ignored',
+    search: 'isNew: NEW_PATTERN.test(body),',
+    replace: 'isNew: false,'
+  },
+  {
+    name: 'live flag ignored',
+    search: 'isLive: LIVE_PATTERN.test(body),',
+    replace: 'isLive: false,'
+  },
+  {
+    name: 'premiere flag ignored',
+    search: 'isPremiere: PREMIERE_PATTERN.test(body),',
+    replace: 'isPremiere: false,'
+  },
+  {
+    name: 'previously-shown flag ignored',
+    search: 'isRepeat: PREVIOUSLY_SHOWN_PATTERN.test(body)',
+    replace: 'isRepeat: false'
+  },
+  {
+    name: 'offset not applied to start',
+    search: 'start += offsetMs;',
+    replace: 'start += 0;'
+  },
+  {
+    name: 'offset not applied to stop',
+    search: 'stop += offsetMs;',
+    replace: 'stop += 0;'
+  },
+  {
+    name: 'offset options never reach parseProgrammes',
+    search: 'offsetMinutes: requestedOffset(opts)',
+    replace: 'offsetMinutes: 0'
+  },
+  {
+    name: 'source map keys are not trimmed',
+    search: "return '#' + trimText(url);",
+    replace: "return '#' + toText(url);"
+  },
+  {
+    name: 'offset label drops hours',
+    search: 'if (hours) {',
+    replace: 'if (false) {'
+  },
+  {
+    name: 'offset label always positive',
+    search: "var sign = minutes > 0 ? '+' : '-';",
+    replace: "var sign = '+';"
+  },
+  {
+    name: 'window filter uses unshifted times',
+    search: 'if (!overlapsWindow(start, stop, from, to)) {',
+    replace: 'if (!overlapsWindow(start - offsetMs, stop - offsetMs, from, to)) {'
+  },
+  {
+    name: 'options.offsets map ignored',
+    search: 'if (opts.offsets && typeof opts.offsets === \'object\' && hasOwn(opts.offsets, url)) {',
+    replace: 'if (false) {'
+  },
+  {
+    name: 'explicit offsetMinutes falls through to the map',
+    search: 'if (opts.offsetMinutes !== undefined && opts.offsetMinutes !== null) {',
+    replace: 'if (false) {'
+  },
+  {
+    name: 'clearSourceOffsets is a no-op',
+    search: 'function clearSourceOffsets() {\n    sourceOffsets = {};\n  }',
+    replace: 'function clearSourceOffsets() {\n    sourceOffsets = sourceOffsets;\n  }'
   }
 ];
 

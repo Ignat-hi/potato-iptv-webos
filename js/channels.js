@@ -36,7 +36,7 @@
 window.ORBIT_CHANNELS = [
 
   /* ---------------------------------------------------------
-     НТВ — ВЫКЛЮЧЕН. Напрямую телевизор эти адреса не играет.
+     НТВ — ВКЛЮЧЁН через MSE (hls.js), см. запись ntv ниже.
 
      История: 2026-12-06 днём все адреса отдавали 403 при пустом
      Referer (UA "...QtWebEngine/5.2.1 Chrome/38.0.2125.122
@@ -62,17 +62,24 @@ window.ORBIT_CHANNELS = [
      (200, 367 байт) и сегменты (200, ~6,9 МБ) и отдавал их
      медиаэлементу — loadedmetadata, loadeddata, canplay, playing,
      readyState 4, buffered 60 с. Движок декодирует НТВ нормально;
-     не работает только прямой fetch с телевизора.
+     не работает только собственный fetch медиаэлемента.
 
-     Возвращать запись — через LAN-relay в tools/companion, который
-     качает HLS у CDN и отдаёт телевизору. Прокси, добавляющий
-     Referer, больше не нужен и не поможет.
-     Адреса для relay (качество одно, 720p 1280x720):
-       https://cdn.ntv.ru/ntv0_foreign/tracks-v1a1/mono.m3u8?filter.tracks=v1a1
-       https://cdn.ntv.ru/ntv0_foreign/mono.m3u8
-       https://cdn2.ntv.ru/ntv0_foreign/mono.m3u8
-       https://cdn.ntv.ru/ntv0_foreign/index.m3u8
-       https://cdn.ntv.ru/th_style/tracks-v1a1/mono.m3u8?filter.tracks=v1a1
+     Решение без прокси и без LAN-relay — MSE: js/mseplayer.js
+     лениво подключает hls.js 0.14.17 и качает HLS через XHR самой
+     страницы (XHR к cdn.ntv.ru проверен: плейлист 200/456 байт,
+     сегмент 200/914432 байта, первый байт 0x47). На телевизоре
+     hls.js играет НТВ: MANIFEST_PARSED за 325 мс, readyState 4,
+     currentTime 6.1 → 27.1 с, 528 кадров, буфер 12 → 42 с, ноль
+     ошибок. Нативный <video> эти адреса по-прежнему не тянет —
+     поэтому у записи engine: 'mse'.
+
+     Адреса — готовые media-плейлисты (master/index.m3u8 не берём:
+     в нём EXT-X-MEDIA, на котором нативный HLS webOS 3.0 зависает,
+     да и hls.js для одного варианта master не нужен):
+       tracks-v1a1/mono.m3u8 — 1920x1080
+       tracks-v2a1/mono.m3u8 — 1280x720
+       tracks-v3a1/mono.m3u8 — 1024x576
+       tracks-v4a1/mono.m3u8 — 854x480
      --------------------------------------------------------- */
 
   /* ---------------------------------------------------------
@@ -142,6 +149,148 @@ window.ORBIT_CHANNELS = [
   },
 
   /* ---------------------------------------------------------
+     НТВ — живой канал через MSE. Нативный <video> его CDN не
+     тянет (stall без error, см. историю выше), поэтому здесь
+     engine: 'mse' — app.js отдаёт поток js/mseplayer.js, который
+     грузит hls.js и кормит MediaSource. Смена качества — та же,
+     что у нативных каналов: резолвер берёт URL из streams.
+     --------------------------------------------------------- */
+  {
+    id: 'ntv',
+    num: 4,
+    name: 'НТВ',
+    group: 'Федеральные',
+    logo: 'assets/logos/ntv.png',
+    engine: 'mse',
+    streams: {
+      '1080': 'https://cdn.ntv.ru/ntv0_hd/tracks-v1a1/mono.m3u8',
+      '720': 'https://cdn.ntv.ru/ntv0_hd/tracks-v2a1/mono.m3u8',
+      '576': 'https://cdn.ntv.ru/ntv0_hd/tracks-v3a1/mono.m3u8',
+      '480': 'https://cdn.ntv.ru/ntv0_hd/tracks-v4a1/mono.m3u8'
+    }
+  },
+
+  /* ---------------------------------------------------------
+     Одиннадцать каналов, проверенных 2026-12-07 на эмуляторе
+     webOS 3.0 тем же медиаэлементом, что и на TV: loadstart →
+     loadedmetadata → loadeddata → canplay (readyState 4) →
+     playing, error нет. TRT World исключён: canplay, затем
+     error 3 (сбой декодера). Все — нативный HLS, без engine.
+     Ключ качества — честный для адреса.
+     --------------------------------------------------------- */
+  {
+    id: 'dw-en',
+    num: 5,
+    name: 'DW English',
+    group: 'Новости',
+    logo: '',
+    streams: {
+      '720': 'https://dwamdstream102.akamaized.net/hls/live/2015525/dwstream102/stream04/streamPlaylist.m3u8'
+    }
+  },
+  {
+    id: 'france24-en',
+    num: 6,
+    name: 'France 24',
+    group: 'Новости',
+    logo: '',
+    streams: {
+      /* media-плейлист без RESOLUTION; «HI» — 5 Мбит/с 720p. */
+      '720': 'https://live.france24.com/hls/live/2037218/F24_EN_HI_HLS/master_5000.m3u8'
+    }
+  },
+  {
+    id: 'aljazeera-en',
+    num: 7,
+    name: 'Al Jazeera English',
+    group: 'Новости',
+    logo: '',
+    streams: {
+      '720': 'https://amg00222-amg00222c4-amgplt0002.playout.now3.amagi.tv/aljazeera-noscte/playlist720P.m3u8'
+    }
+  },
+  {
+    id: 'bloomberg',
+    num: 8,
+    name: 'Bloomberg TV',
+    group: 'Новости',
+    logo: '',
+    streams: {
+      '720': 'https://liveproduseast.global.ssl.fastly.net/us/Channel-USTV-AWS-virginia-2/Source-USTV-10000-1-slxdlg-BP-HD-4-86X4McEAF4SL_live.m3u8'
+    }
+  },
+  {
+    id: 'cgtn-en',
+    num: 9,
+    name: 'CGTN English',
+    group: 'Новости',
+    logo: '',
+    streams: {
+      '1080': 'https://english-livebkali.cgtn.com/live/encgtn_0.m3u8'
+    }
+  },
+  {
+    id: 'cnbc-uk',
+    num: 10,
+    name: 'CNBC UK',
+    group: 'Новости',
+    logo: '',
+    streams: {
+      '720': 'https://amg01079-nbcuuk-amg01079c2-samsung-gb-1258.playouts.now.amagi.tv/playlist720_p.m3u8'
+    }
+  },
+  {
+    id: 'nhk-world',
+    num: 11,
+    name: 'NHK World-Japan',
+    group: 'Новости',
+    logo: '',
+    streams: {
+      '720': 'https://nhk.lls.pbs.org/index_720p.m3u8'
+    }
+  },
+  {
+    id: 'redbull-tv',
+    num: 12,
+    name: 'Red Bull TV',
+    group: 'Спорт',
+    logo: '',
+    streams: {
+      '1080': 'https://rbmn-live.akamaized.net/hls/live/590964/BoRB-AT/master_6660.m3u8'
+    }
+  },
+  {
+    id: 'rt-doc',
+    num: 13,
+    name: 'RT Documentary',
+    group: 'Документальные',
+    logo: '',
+    streams: {
+      '540': 'https://rt-rtd.rttv.com/live/rtdoc/playlist_1600Kb.m3u8'
+    }
+  },
+  {
+    id: 'rt-de',
+    num: 14,
+    name: 'RT DE',
+    group: 'Новости',
+    logo: '',
+    streams: {
+      '720': 'https://rt-ger.rttv.com/live/rtdeutsch/playlist_2500Kb.m3u8'
+    }
+  },
+  {
+    id: 'euronews-en',
+    num: 15,
+    name: 'Euronews English',
+    group: 'Новости',
+    logo: '',
+    streams: {
+      '720': 'https://a-cdn.klowdtv.com/live3/euronews_720p/chunks.m3u8'
+    }
+  },
+
+  /* ---------------------------------------------------------
      ДИАГНОСТИКА ПЛЕЕРА — 3 канала (91-93). Проверено в эмуляторе
      webOS 3.0 (CDP-проба, та же страница, что идёт на TV).
 
@@ -151,16 +300,16 @@ window.ORBIT_CHANNELS = [
          плейлист 2 играет. Значит, движку нельзя отдавать master —
          только готовый media-плейлист;
        3 — живой HLS: master с чужого CDN падает сразу с кодом 4.
-         Проверенных рабочих живых потоков на этом движке сейчас
-         нет (НТВ и его зеркала тоже не играют).
+         Нативный движок живых потоков не тянет; единственный
+         живой канал (НТВ) играет через MSE, а не этим путём.
 
      CORS ни при чём: нативный <video> его не проверяет. У mux
      Access-Control-Allow-Origin: *, у НТВ его нет — для <video>
      разницы нет.
 
-     НТВ в списке нет: медиаэлемент телевизора тихо зависает
-     на собственном fetch к CDN (readyState 0, networkState 2,
-     без error) — подробности в комментарии выше.
+     НТВ идёт мимо этого пути: engine 'mse' (js/mseplayer.js).
+     Нативный медиаэлемент на его CDN тихо зависает
+     (readyState 0, networkState 2, без error) — подробности выше.
 
      Если ТЕСТ 2 играет — сеть и движок в порядке.
      --------------------------------------------------------- */

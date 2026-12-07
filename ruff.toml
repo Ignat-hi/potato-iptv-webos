@@ -1,0 +1,21 @@
+# Ruff — линтер Python-инструментов и тестов (stdlib-only, Python 3.13).
+# Строки длиннее 120 не встречаются в дереве, поэтому существующий код
+# не переформатируется; правило E501 продолжает ловить новые длинные строки.
+target-version = "py313"
+line-length = 120
+
+extend-exclude = [
+  "dist",
+  "_shots",
+  "assets",
+  "Icon Pack",
+  "Rough design template",
+  "m3u",
+  "js/vendor",
+  "node_modules",
+  ".ruff_cache",
+]
+
+[lint]
+select = ["E", "F", "W", "I"]
+

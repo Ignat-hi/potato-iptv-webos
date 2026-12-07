@@ -208,8 +208,9 @@ function testInputGuard(source) {
 
   var codes = [8, 37, 39, 32, 40, 48, 57];
   var index;
+  var ev;
   for (index = 0; index < codes.length; index++) {
-    var ev = press(e, codes[index], 'INPUT');
+    ev = press(e, codes[index], 'INPUT');
     same('INPUT: код ' + codes[index] + ' не гасится', ev.wasPrevented, false);
   }
   same('INPUT: редактору не мешаем', log.calls.length, 0);

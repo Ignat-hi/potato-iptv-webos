@@ -1,0 +1,9 @@
+js/vendor/**
+dist/**
+_shots/**
+assets/**
+review-reports-*/**
+Icon Pack/**
+Rough design template/**
+m3u/**
+node_modules/**

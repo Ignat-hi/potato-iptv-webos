@@ -1,0 +1,71 @@
+{
+  "root": true,
+  "extends": ["eslint:recommended"],
+  "parserOptions": {
+    "ecmaVersion": 5,
+    "sourceType": "script"
+  },
+  "globals": {
+    "OrbitApp": "readonly",
+    "OrbitCatchup": "readonly",
+    "OrbitEpg": "readonly",
+    "OrbitEpgLive": "readonly",
+    "OrbitFavorites": "readonly",
+    "OrbitGuide": "readonly",
+    "OrbitIcons": "readonly",
+    "OrbitLuna": "readonly",
+    "OrbitMsePlayer": "readonly",
+    "OrbitPlaylist": "readonly",
+    "OrbitReminders": "readonly",
+    "OrbitRemote": "readonly",
+    "OrbitSearch": "readonly",
+    "OrbitXtream": "readonly",
+    "ORBIT_CHANNELS": "readonly",
+    "ORBIT_DEBUG": "readonly",
+    "ORBIT_DEFAULT_PLAYLIST_URL": "readonly",
+    "ORBIT_EPG_URL": "readonly",
+    "ORBIT_XTREAM": "readonly",
+    "PalmServiceBridge": "readonly",
+    "webOS": "readonly"
+  },
+  "rules": {
+    "no-constant-condition": ["error", { "checkLoops": false }]
+  },
+  "ignorePatterns": [
+    "js/vendor/**",
+    "dist/**",
+    "_shots/**",
+    "assets/**",
+    "review-reports-*/**",
+    "Icon Pack/**",
+    "Rough design template/**",
+    "m3u/**",
+    "node_modules/**"
+  ],
+  "overrides": [
+    {
+      "files": ["js/**/*.js"],
+      "env": {
+        "browser": true
+      },
+      "globals": {
+        "__dirname": "readonly",
+        "__filename": "readonly",
+        "exports": "readonly",
+        "module": "readonly",
+        "process": "readonly",
+        "require": "readonly"
+      }
+    },
+    {
+      "files": ["tests/**/*.js", "tools/**/*.js"],
+      "env": {
+        "node": true,
+        "es2022": true
+      },
+      "parserOptions": {
+        "ecmaVersion": 2022
+      }
+    }
+  ]
+}

@@ -30,6 +30,19 @@ Potato IPTV (`Ignat-hi/potato-iptv-webos`) распространяется по
   `tools/companion/`) написаны с нуля; lennylxx использован только как
   референс семантики (формат дат, сущности, режимы catch-up).
 
+## Apache-2.0 — вендорная библиотека (без изменений)
+
+- **hls.js 0.14.17** — https://github.com/video-dev/hls.js
+  (Apache License 2.0, Copyright (c) 2017 Dailymotion).
+  - `js/vendor/hls.min.js` — официальный ES5-UMD-сборник версии 0.14.17,
+    240 482 байта, sha256
+    `4b7a5a4cc369fbf887fc098793578f308d0b3e1f51c6fdb5765e5b433e1dfc89`;
+    файл **не изменялся**. Подключается лениво из `js/mseplayer.js`
+    только при первом канале с `engine: 'mse'` (НТВ), на нативном
+    HLS-пути не загружается.
+  - Полный текст Apache License 2.0 — `licenses/Apache-2.0.txt`; файл
+    входит в `.ipk`.
+
 ## MIT — только изучение, код не копировался
 
 - **ohmybahgosh/TiviBro** — https://github.com/ohmybahgosh/TiviBro
@@ -84,8 +97,19 @@ Potato IPTV (`Ignat-hi/potato-iptv-webos`) распространяется по
   `Copyrighted` = false). Знак остаётся **товарным знаком** своего
   правообладателя; это не авторско-правовое притязание. Логотип включён
   только для идентификации канала в списке. Запись `ntv` в `js/channels.js`
-  сейчас выключена (см. README, раздел про НТВ); подробности провенанса —
-  `assets/logos/README.md`.
+  включена и играет через MSE (см. README, раздел про НТВ); подробности
+  провенанса — `assets/logos/README.md`.
+
+## Шрифт
+
+- **PT Sans Narrow** — https://fonts.google.com/specimen/PT+Sans+Narrow
+  (SIL Open Font License 1.1, Copyright 2010 ParaType Ltd).
+  - `assets/fonts/ptsansnarrow-bold.woff` — subset (латиница + кириллица,
+    U+0020–007E, U+00A0–00FF, U+0400–045F, U+2116, U+2013–2014, «», …,
+    •, ·, ₽) из PT Sans Narrow Bold v19, собран `pyftsubset`; оригинал
+    не изменялся, урезан только набор глифов.
+  - Полный текст OFL — `licenses/OFL-PT-Sans-Narrow.txt`; файл входит
+    в `.ipk` вместе со шрифтом.
 
 ## Маскот
 
