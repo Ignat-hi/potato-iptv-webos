@@ -292,6 +292,7 @@ function runChecks(win, suite) {
     if (!el) { return null; }
     if (el.getAttribute('data-quality')) { return 'q:' + el.getAttribute('data-quality'); }
     if (el.getAttribute('data-setting')) { return 's:' + el.getAttribute('data-setting'); }
+    if (el.getAttribute('data-folder')) { return 'f:' + el.getAttribute('data-folder'); }
     if (el.getAttribute('data-ch')) { return 'c:' + el.getAttribute('data-ch'); }
     return el.id || el.className;
   }
@@ -314,6 +315,42 @@ function runChecks(win, suite) {
       if (list[i].id === id) { return i; }
     }
     return -1;
+  }
+
+  /* Категория канала по той же модели, что и панель. Если js/folders.js
+     не загружен, довольствуемся полем самого канала. */
+  function assignedCategory(ch) {
+    if (win.OrbitFolders && typeof win.OrbitFolders.assignCategory === 'function') {
+      return win.OrbitFolders.assignCategory(ch);
+    }
+    return String((ch && (ch.category || ch.group)) || '');
+  }
+
+  function countCategory(key) {
+    var list = channelList();
+    var total = 0;
+    var i;
+    for (i = 0; i < list.length; i++) {
+      if (assignedCategory(list[i]) === key) { total++; }
+    }
+    return total;
+  }
+
+  function tileSum() {
+    var counts = doc.querySelectorAll('#rail .card-folder-count');
+    var total = 0;
+    var i;
+    for (i = 0; i < counts.length; i++) {
+      total += parseInt(counts[i].textContent, 10) || 0;
+    }
+    return total;
+  }
+
+  /* Сколько каналов представляет текущий ряд: карточки каналов — штуками,
+     слой папок — суммой счётчиков категорий (категории делят ростер). */
+  function railTotal() {
+    if (doc.querySelectorAll('#rail .card.is-folder').length) { return tileSum(); }
+    return railCards().length;
   }
 
   /* заглушка не даёт тесту упасть, если мутация убрала канал:
@@ -716,16 +753,97 @@ function runChecks(win, suite) {
     }
   });
 
-  /* --- 5. TV-1: панель каналов и карусель --- */
+  /* --- 5. TV-1: панель каналов, папки-категории и карусель --- */
   step(function () {
     APP.goPlayer();
     key(40);   /* DOWN */
     ok('DOWN открывает панель каналов', hasClass($('screen-panel'), 'is-active'));
 
+    /* По умолчанию панель — слой папок: одна плитка на непустую
+       категорию, карточек каналов на этом слое нет. */
+    var tiles = doc.querySelectorAll('#rail .card.is-folder');
+    ok('панель открывается слоем папок', tiles.length > 0, 'tiles=' + tiles.length);
+    equal('на слое папок нет карточек каналов',
+      doc.querySelectorAll('#rail .card[data-ch]').length, 0);
+    equal('все карточки ряда — плитки папок', railCards().length, tiles.length);
+    equal('зона каналов собрана из плиток папок',
+      APP.zones().channels, tiles.length);
+
+    var tilesOk = true;
+    var tileInfo = '';
+    var tileByFolder = {};
+    var t, tile, folderId, catKey, labelEl, countEl, tileCount;
+    for (t = 0; t < tiles.length; t++) {
+      tile = tiles[t];
+      folderId = tile.getAttribute('data-folder') || '';
+      catKey = folderId.slice(4);
+      if (folderId.slice(0, 4) !== 'cat:' || !catKey) {
+        tilesOk = false;
+        tileInfo += ' id[' + t + ']=' + folderId;
+        continue;
+      }
+      tileByFolder[folderId] = tile;
+      labelEl = tile.querySelector('.card-txt');
+      countEl = tile.querySelector('.card-folder-count');
+      tileCount = countEl ? parseInt(countEl.textContent, 10) : NaN;
+      if (!labelEl || !labelEl.textContent) {
+        tilesOk = false;
+        tileInfo += ' no-label[' + catKey + ']';
+      } else if (win.OrbitFolders &&
+          typeof win.OrbitFolders.categoryLabel === 'function' &&
+          labelEl.textContent !== win.OrbitFolders.categoryLabel(catKey)) {
+        tilesOk = false;
+        tileInfo += ' label[' + catKey + ']=' + labelEl.textContent;
+      }
+      if (tileCount !== countCategory(catKey) || !(tileCount > 0)) {
+        tilesOk = false;
+        tileInfo += ' count[' + catKey + ']=' + tileCount + '/' + countCategory(catKey);
+      }
+    }
+    ok('плитки: cat:-id, имя категории и живой счётчик', tilesOk, tileInfo);
+    var focusedTile = doc.querySelector('#rail .card.is-focused');
+    ok('фокус стоит на плитке папки',
+      !!focusedTile && !!focusedTile.getAttribute('data-folder'));
+    equal('сумма счётчиков = весь ростер', tileSum(), channelList().length);
+
+    /* Категория демо-каналов (группа «Тест»): доводим фокус стрелками до
+       её плитки и раскрываем OK — так проверяется и навигация по слою. */
+    var demoCat = assignedCategory(channelOrStub('demo1'));
+    var targetTile = tileByFolder['cat:' + demoCat];
+    ok('плитка категории демо-каналов есть', !!targetTile, 'cat:' + demoCat);
+    if (!targetTile) { targetTile = tiles[0]; }
+    var guard = 0;
+    while (doc.querySelector('#rail .card.is-focused') !== targetTile && guard < 12) {
+      key(39);
+      guard++;
+    }
+    ok('стрелки доводят фокус до нужной плитки',
+      doc.querySelector('#rail .card.is-focused') === targetTile, focusedText());
+
+    key(13);   /* OK на плитке папки */
+    ok('OK на папке остаётся в панели', hasClass($('screen-panel'), 'is-active'));
+    equal('OK на папке убирает слой папок',
+      doc.querySelectorAll('#rail .card.is-folder').length, 0);
+    var cards = railCards();
+    ok('в категории есть карточки каналов', cards.length > 0, 'cards=' + cards.length);
+    var filterOk = true;
+    var at, ch, ci;
+    for (ci = 0; ci < cards.length; ci++) {
+      at = parseInt(cards[ci].getAttribute('data-ch'), 10);
+      ch = channelList()[at];
+      if (!ch || assignedCategory(ch) !== demoCat) { filterOk = false; }
+    }
+    ok('ряд категории — только каналы этой категории', filterOk, 'cat=' + demoCat);
+    equal('карточек ровно столько, сколько каналов категории',
+      cards.length, countCategory(demoCat));
+    ok('фильтр панели — id категории',
+      String(APP.state.folderFilter).slice(0, 4) === 'cat:',
+      APP.state.folderFilter);
+
     var rail = $('rail');
     var match = /translate3d\((-?\d+)px/.exec(rail.style.transform || '');
-    var cards = channelList().length;
-    var totalW = cards * 300 + (cards - 1) * 56;
+    var cardCount = cards.length;
+    var totalW = cardCount * 300 + (cardCount - 1) * 56;
     var railFits = totalW <= 1920 - 88 * 2;
     /* панель сгруппирована по категориям (js/folders.js): позиция фокуса —
        DOM-позиция карточки текущего канала, а не глобальный индекс */
@@ -756,16 +874,36 @@ function runChecks(win, suite) {
       !!focusedCard && focusedCard.getAttribute('data-ch') === String(idxDemo1));
 
     key(39);   /* RIGHT */
-    equal('RIGHT двигает карусель', focusedText(), 'c:' + (idxDemo1 + 1));
+    equal('RIGHT двигает карусель', focusedText(), 'c:' + idxDemo2);
     key(37);   /* LEFT */
     equal('LEFT двигает карусель назад', focusedText(), 'c:' + idxDemo1);
     key(39);
     key(13);   /* OK на второй карточке */
     ok('OK возвращает в плеер', hasClass($('screen-player'), 'is-active'));
-    equal('канал переключился по data-ch', APP.state.channel, idxDemo1 + 1);
+    equal('канал переключился по data-ch', APP.state.channel, idxDemo2);
     equal('баннер показал номер', $('banner-num').textContent, pad2(demo2.num));
     equal('баннер показал название', $('banner-name').textContent, demo2.name);
     ok('баннер виден', hasClass($('banner'), 'is-on'));
+
+    /* Фильтр категории пережил возврат в плеер: DOWN снова открывает её,
+       BACK возвращает на слой папок, второй BACK — в плеер. */
+    key(40);
+    ok('DOWN снова открывает панель', hasClass($('screen-panel'), 'is-active'));
+    equal('фильтр категории сохранён',
+      String(APP.state.folderFilter).slice(0, 4), 'cat:');
+    equal('в категории снова карточки, а не папки',
+      doc.querySelectorAll('#rail .card.is-folder').length, 0);
+    key(461);   /* BACK -> слой папок */
+    ok('BACK из категории остаётся в панели',
+      hasClass($('screen-panel'), 'is-active'));
+    ok('BACK из категории показывает слой папок',
+      doc.querySelectorAll('#rail .card.is-folder').length > 0);
+    equal('BACK из категории сбрасывает фильтр', APP.state.folderFilter, 'all');
+    ok('фокус вернулся на плитку папки',
+      !!doc.querySelector('#rail .card.is-focused[data-folder]'));
+    key(461);   /* BACK -> плеер */
+    ok('BACK со слоя папок выходит в плеер',
+      hasClass($('screen-player'), 'is-active'));
   });
 
   /* --- 6. TV-3: меню качества --- */
@@ -1310,7 +1448,17 @@ function runChecks(win, suite) {
       !!visited['ctl-home'] && !!visited['ctl-list'] && !!visited['ctl-play']);
     ok('стрелками достижимо меню качества', hasQualityFocus(visited),
       JSON.stringify(visited));
-    ok('стрелками открывается панель каналов', !!visited['c:' + idxDemo1]);
+    /* панель открывается слоем папок: стрелка вниз приводит на плитку */
+    var panelEntrySeen = false;
+    var visitedKey;
+    for (visitedKey in visited) {
+      if (!Object.prototype.hasOwnProperty.call(visited, visitedKey)) { continue; }
+      if (visitedKey.indexOf('c:') === 0 || visitedKey.indexOf('f:') === 0) {
+        panelEntrySeen = true;
+      }
+    }
+    ok('стрелками открывается панель каналов', panelEntrySeen,
+      JSON.stringify(visited));
     ok('на плеер не утекают кнопки панели',
       !playerLeaks['panel-close'] && !playerLeaks['panel-wifi'],
       JSON.stringify(playerLeaks));
@@ -1388,8 +1536,10 @@ function runChecks(win, suite) {
     equal('в режиме ошибки стрелки не уводят фокус', focusedText(), 'btn-retry');
     key(13);
     ok('OK на карточке закрывает её', !hasClass($('error-card'), 'is-on'));
-    ok('после повтора фокус на карточке канала',
-      String(focusedText()).indexOf('c:') === 0, focusedText());
+    /* панель открыта на слое папок: фокус возвращается на плитку папки */
+    ok('после повтора фокус на элементе ряда каналов',
+      String(focusedText()).indexOf('c:') === 0 ||
+      String(focusedText()).indexOf('f:') === 0, focusedText());
     APP.goPlayer();
   });
 
@@ -1443,6 +1593,8 @@ function runChecks(win, suite) {
       ]
     };
     APP.selectChannel(idxDemo1);
+    /* карусель на момент прихода EPG: ряд сейчас на слое папок */
+    var railBeforeEpg = railCards().length;
     APP.applyEpg(epgFixture);
     var channel = findChannel('demo1');
     ok('EPG применён к demo1',
@@ -1457,7 +1609,7 @@ function runChecks(win, suite) {
     ok('баннер показывает передачу',
       !!bannerSub && bannerSub.textContent.indexOf('Тестовая программа') >= 0,
       bannerSub ? bannerSub.textContent : 'нет .banner-sub');
-    equal('пересборка EPG не трогает карусель', railCards().length, channelList().length);
+    equal('пересборка EPG не трогает карусель', railCards().length, railBeforeEpg);
   });
 
   /* --- 18. гид: стрелки реально двигают фокус, OK включает канал --- */
@@ -1574,7 +1726,7 @@ function runChecks(win, suite) {
     APP.refresh();
     ok('refresh возвращает каналы из конфига', channelList().length > 0,
       String(channelList().length));
-    equal('карусель восстановлена', railCards().length, channelList().length);
+    equal('карусель восстановлена', railTotal(), channelList().length);
     APP.goPlayer();
   });
 
@@ -1599,7 +1751,7 @@ function runChecks(win, suite) {
     key(404);   /* убрать из избранного */
     ok('повторная зелёная убирает из избранного', !fav.has(channel.id));
     APP.toggleFavoritesFilter();
-    equal('фильтр снят — все каналы', railCards().length, channelList().length);
+    equal('фильтр снят — все каналы', railTotal(), channelList().length);
     APP.goPlayer();
   });
 
@@ -1664,7 +1816,7 @@ function runChecks(win, suite) {
       fav.clear();
       if (APP.state.favoritesOnly) { APP.toggleFavoritesFilter(); }
       equal('после refresh карусель снова из конфига',
-        railCards().length, channelList().length);
+        railTotal(), channelList().length);
       APP.goPlayer();
     });
   });
@@ -1865,8 +2017,8 @@ var MUTATIONS = [
   {
     file: 'js/app.js',
     name: 'fallbackFor возвращает основной HLS вместо mp4',
-    search: "if (mp4) { return { url: mp4, label: 'HLS недоступен — пробуем mp4' }; }",
-    replace: "if (mp4) { return { url: (resolveUrl(ch, S.quality) || {}).url || mp4, label: 'HLS недоступен — пробуем mp4' }; }"
+    search: "if (mp4) { return { url: mp4, label: tr('status.tryingMp4') }; }",
+    replace: "if (mp4) { return { url: (resolveUrl(ch, S.quality) || {}).url || mp4, label: tr('status.tryingMp4') }; }"
   },
   {
     file: 'js/app.js',
@@ -1883,14 +2035,14 @@ var MUTATIONS = [
   {
     file: 'js/app.js',
     name: 'refreshRail не сохраняет фокус панели',
-    search: "if (current) { keepCh = current.getAttribute('data-ch'); }",
-    replace: 'if (current) { keepCh = null; }'
+    search: "        keepCh = current.getAttribute('data-ch');",
+    replace: '        keepCh = null;'
   },
   {
     file: 'index.html',
     name: 'у кнопки play пропал id ctl-play',
-    search: '<button id="ctl-play" class="ctl fz-player" type="button" aria-label="Пауза">',
-    replace: '<button id="ctl-play-x" class="ctl fz-player" type="button" aria-label="Пауза">'
+    search: '<button id="ctl-play" class="ctl fz-player" type="button" aria-label="Пауза" data-i18n-attr="aria-label:media.pause">',
+    replace: '<button id="ctl-play-x" class="ctl fz-player" type="button" aria-label="Пауза" data-i18n-attr="aria-label:media.pause">'
   },
   {
     file: 'js/channels.js',
@@ -1967,6 +2119,18 @@ var MUTATIONS = [
     name: 'скрытые кнопки снова ловят фокус',
     search: '      if (node.hidden === true) { return true; }',
     replace: '      if (false) { return true; }'
+  },
+  {
+    file: 'js/app.js',
+    name: 'папки: счётчик плитки перестаёт быть живым',
+    search: '          count: group.count',
+    replace: '          count: 1'
+  },
+  {
+    file: 'js/app.js',
+    name: 'папки: ряд категории снова показывает весь ростер',
+    search: '      groups = folders.groupedChannels({ folder: folder });',
+    replace: "      groups = folders.groupedChannels({ folder: 'all' });"
   }
 ];
 

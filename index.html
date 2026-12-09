@@ -185,35 +185,102 @@
         <span class="q-label" data-i18n="settings.language">Язык</span><span class="q-value" id="setting-lang">Русский</span>
       </button>
       <button class="q-pill fz-settings" data-setting="accent" type="button">
-        <span class="q-label">Цвет фокуса</span><span class="q-value" id="setting-accent">#C89BF0</span>
+        <span class="q-label" data-i18n="settings.accent">Цвет фокуса</span><span class="q-value" id="setting-accent">#C89BF0</span>
       </button>
       <button class="q-pill fz-settings" data-setting="accent-ch" type="button">
-        <span class="q-label">Цвет канала</span><span class="q-value" id="setting-accent-ch">—</span>
+        <span class="q-label" data-i18n="settings.accentChannel">Цвет канала</span><span class="q-value" id="setting-accent-ch">—</span>
       </button>
       <button class="q-pill fz-settings" data-setting="accent-folder" type="button">
-        <span class="q-label">Цвет папки</span><span class="q-value" id="setting-accent-folder">—</span>
+        <span class="q-label" data-i18n="settings.accentFolder">Цвет папки</span><span class="q-value" id="setting-accent-folder">—</span>
       </button>
       <button class="q-pill fz-settings" data-setting="blackout" type="button">
-        <span class="q-label">Чёрные метки</span><span class="q-value">Вкл</span>
+        <span class="q-label" data-i18n="settings.blackout">Чёрные метки</span><span class="q-value">Вкл</span>
       </button>
       <button class="q-pill fz-settings" data-setting="blackout-edit" type="button">
-        <span class="q-label">Правка меток</span><span class="q-value">Войти</span>
+        <span class="q-label" data-i18n="settings.blackoutEdit">Правка меток</span><span class="q-value">Войти</span>
+      </button>
+      <button class="q-pill fz-settings" data-setting="custom-add" type="button">
+        <span class="q-label" data-i18n="settings.customAdd">Свой канал</span><span class="q-value">+</span>
+      </button>
+      <button class="q-pill fz-settings" data-setting="branding" type="button">
+        <span class="q-label" data-i18n="settings.branding">Имя и иконка</span><span class="q-value">✎</span>
       </button>
     </div>
   </div>
 
   <!-- Редактор акцента: колесо HSV (js/theme.js). Открывается строкой
        «Цвет фокуса»; клавиши ест колесо, см. app.js. -->
-  <div id="theme-editor" class="theme-editor" role="dialog" aria-modal="true" aria-label="Цвет фокуса">
+  <div id="theme-editor" class="theme-editor" role="dialog" aria-modal="true"
+       aria-label="Цвет фокуса" data-i18n-attr="aria-label:theme.title">
     <div class="theme-editor-hdr">
-      <span class="theme-editor-title">ЦВЕТ ФОКУСА</span>
+      <span class="theme-editor-title" data-i18n="theme.title">ЦВЕТ ФОКУСА</span>
       <span class="theme-editor-note" id="theme-editor-note">глобальный акцент · BACK — отмена</span>
     </div>
     <div class="theme-wheel-zone">
       <div class="theme-wheel-frame" id="theme-wheel"></div>
       <div class="theme-wheel-readout">
         <span id="theme-wheel-hex" class="theme-wheel-hex">#C89BF0</span>
-        <span class="theme-wheel-hint">Стрелки — тон и насыщенность · CH+ / CH− — яркость · OK — взять · BACK — отмена</span>
+        <span class="theme-wheel-hint" data-i18n="theme.hint">Стрелки — тон и насыщенность · CH+ / CH− — яркость · OK — взять · BACK — отмена</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Свой канал: форма добавления/правки и список. Видимость — app.js. -->
+  <div id="custom-editor" class="editor-modal" role="dialog" aria-modal="true"
+       aria-label="Свой канал" data-i18n-attr="aria-label:custom.title">
+    <div class="ce-hdr">
+      <span class="ce-title" data-i18n="custom.title">СВОЙ КАНАЛ</span>
+      <span class="ce-note" data-i18n="custom.note">имя и адрес потока · BACK — отмена</span>
+    </div>
+    <div class="ce-rule"></div>
+    <div class="ce-body">
+      <div class="ce-field">
+        <span class="ce-label" data-i18n="custom.name">Имя канала</span>
+        <input id="custom-name" class="ce-input fz-custom" type="text" maxlength="64"
+               autocomplete="off" spellcheck="false" placeholder="Например, Первый HD"
+               data-i18n-attr="placeholder:custom.namePlaceholder;aria-label:custom.name" />
+      </div>
+      <div class="ce-field">
+        <span class="ce-label" data-i18n="custom.url">Адрес потока (HTTP или HLS)</span>
+        <input id="custom-url" class="ce-input fz-custom" type="text" maxlength="2048"
+               autocomplete="off" spellcheck="false" placeholder="https://example.com/stream.m3u8"
+               data-i18n-attr="placeholder:custom.urlPlaceholder;aria-label:custom.url" />
+      </div>
+      <div class="ce-field">
+        <span class="ce-label" data-i18n="custom.category">Категория (необязательно)</span>
+        <input id="custom-cat" class="ce-input fz-custom" type="text" maxlength="48"
+               autocomplete="off" spellcheck="false" placeholder="news, sport, movies…"
+               data-i18n-attr="placeholder:custom.categoryPlaceholder;aria-label:custom.category" />
+      </div>
+      <div id="custom-error" class="ce-error" role="alert"></div>
+      <div class="ce-actions">
+        <button id="custom-save" class="ce-btn fz-custom" type="button" data-i18n="custom.save">Сохранить</button>
+        <button id="custom-cancel" class="ce-btn fz-custom" type="button" data-i18n="custom.cancel">Отмена</button>
+      </div>
+      <div class="ce-list-title" data-i18n="custom.listTitle">СВОИ КАНАЛЫ</div>
+      <div id="custom-list" class="ce-list"></div>
+    </div>
+  </div>
+
+  <!-- Имя и иконка канала: сетка из js/branding.js + сброс. -->
+  <div id="brand-editor" class="editor-modal" role="dialog" aria-modal="true"
+       aria-label="Имя и иконка" data-i18n-attr="aria-label:brand.title">
+    <div class="ce-hdr">
+      <span class="ce-title" data-i18n="brand.title">ИМЯ И ИКОНКА</span>
+      <span class="ce-note" data-i18n="brand.note">пустое имя — вернуть исходное · BACK — отмена</span>
+    </div>
+    <div class="ce-rule"></div>
+    <div class="ce-body">
+      <div class="ce-field ce-field-name">
+        <span class="ce-label" data-i18n="brand.name">Имя канала</span>
+        <input id="brand-name" class="ce-input fz-brand" type="text" maxlength="40"
+               autocomplete="off" spellcheck="false" placeholder="Своё название"
+               data-i18n-attr="placeholder:brand.namePlaceholder;aria-label:brand.name" />
+      </div>
+      <div id="brand-icons" class="brand-grid"></div>
+      <div class="ce-actions">
+        <button id="brand-save" class="ce-btn fz-brand" type="button" data-i18n="brand.save">Сохранить</button>
+        <button id="brand-cancel" class="ce-btn fz-brand" type="button" data-i18n="brand.cancel">Отмена</button>
       </div>
     </div>
   </div>

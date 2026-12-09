@@ -1151,6 +1151,76 @@ function checkEnvironment(LANDING, win, source) {
 }
 
 /* ---------------------------------------------------------------------------
+ * 13. локаль: строки идут из OrbitI18n, смена языка перерисовывает экран
+ * ------------------------------------------------------------------------ */
+function checkI18n(LANDING, win) {
+  var en = {
+    'landing.title': 'HOME',
+    'landing.aria': 'Home',
+    'landing.quick.search': 'Search',
+    'landing.row.channels': 'On now',
+    'landing.date': '{weekday}, {month} {day}',
+    'landing.weekday1': 'Monday',
+    'landing.month11': 'December',
+    'landing.channelFallback': 'Channel {num}'
+  };
+  var ru = {
+    'landing.title': 'ГЛАВНАЯ',
+    'landing.aria': 'Главная',
+    'landing.quick.search': 'Поиск',
+    'landing.row.channels': 'Сейчас в эфире',
+    'landing.date': '{weekday}, {day} {month}',
+    'landing.weekday1': 'понедельник',
+    'landing.month11': 'декабря',
+    'landing.channelFallback': 'Канал {num}'
+  };
+  var table = en;
+  function lookup(key, params) {
+    var value = table[key];
+    var options = (params && typeof params === 'object') ? params : {};
+    if (typeof value !== 'string') {
+      return key;
+    }
+    return value.replace(/\{([a-zA-Z0-9_]+)\}/g, function (match, name) {
+      return Object.prototype.hasOwnProperty.call(options, name)
+        ? String(options[name]) : match;
+    });
+  }
+  win.OrbitI18n = { t: lookup };
+  var box = host(win);
+  var api = LANDING.mount(box, {
+    channels: [{ id: 'x' }],
+    now: NOW,
+    tickMs: 0
+  });
+  same('локаль: заголовок из OrbitI18n', q(box, '.ld-title').textContent, 'HOME');
+  same('локаль: aria из OrbitI18n', q(box, '.landing').getAttribute('aria-label'),
+    'Home');
+  same('локаль: подпись кнопки из OrbitI18n',
+    q(box, '.ld-key-label').textContent, 'Search');
+  same('локаль: дата по шаблону языка',
+    q(box, '.ld-date').textContent, 'Monday, December 7');
+  same('локаль: имя канала по ключу',
+    q(box, '.ld-chip-name').textContent, 'Channel 1');
+  /* ключа в таблице нет — печатается русский запасной текст, а не ключ */
+  same('локаль: отсутствующий ключ падает в ru',
+    textList(box, '.ld-key-label')[1], 'Гид');
+
+  /* смена языка в настройках: app зовёт refreshHome -> refresh */
+  table = ru;
+  api.refresh({ now: NOW });
+  same('смена языка: заголовок перерисован',
+    q(box, '.ld-title').textContent, 'ГЛАВНАЯ');
+  same('смена языка: дата перерисована',
+    q(box, '.ld-date').textContent, 'понедельник, 7 декабря');
+  same('смена языка: ряд каналов перерисован',
+    q(box, '.ld-row-channels .ld-row-label').textContent, 'Сейчас в эфире');
+
+  api.destroy();
+  delete win.OrbitI18n;
+}
+
+/* ---------------------------------------------------------------------------
  * прогон
  * ------------------------------------------------------------------------ */
 function runSuite(source) {
@@ -1182,6 +1252,7 @@ function runSuite(source) {
       checkClock(LANDING, win);
       checkGuards(LANDING, win);
       checkEnvironment(LANDING, win, source);
+      checkI18n(LANDING, win);
     }
   } catch (error) {
     check(false, 'прогон без исключения', error && error.stack ? error.stack : String(error));
@@ -1251,8 +1322,8 @@ var MUTATIONS = [
   },
   {
     name: 'месяц даты съехал на единицу',
-    search: "    return WEEKDAYS[date.getDay()] + ', ' + date.getDate() + ' ' +\n      MONTHS[date.getMonth()];",
-    replace: "    return WEEKDAYS[date.getDay()] + ', ' + date.getDate() + ' ' +\n      MONTHS[date.getMonth() + 1];"
+    search: "      month: tr('landing.month' + date.getMonth())",
+    replace: "      month: tr('landing.month' + (date.getMonth() + 1))"
   },
   {
     name: 'правило «2–4» в plural сломано',
@@ -1311,8 +1382,8 @@ var MUTATIONS = [
   },
   {
     name: 'setNow не обновляет прогресс',
-    search: "      if (dateEl) {\n        dateEl.textContent = formatDate(time);\n      }\n      updateProgress(time);",
-    replace: "      if (dateEl) {\n        dateEl.textContent = formatDate(time);\n      }"
+    search: "      if (dateEl) {\n        dateEl.textContent = formatDate(time, tr);\n      }\n      updateProgress(time);",
+    replace: "      if (dateEl) {\n        dateEl.textContent = formatDate(time, tr);\n      }"
   },
   {
     name: 'onChange не отправляется',

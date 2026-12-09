@@ -133,9 +133,16 @@
      этого инстанса, а после сбоя декодера элемент отдаёт мусор.
      Запас с большим числом попыток: эмулятор LG 3.0 отдаёт
      MEDIA_ERR_DECODE примерно раз в минуту 1080p-эфира, и каждый
-     перезапуск — это секундная пауза, а не мёртвая карточка. */
+     перезапуск — это секундная пауза, а не мёртвая карточка.
+     VIDEO_HEALTHY_SECONDS: сессия, которая реально показала эфир
+     дольше этого порога, считается здоровой и обнуляет все счётчики
+     попыток. Без этого платформенный сбой декодера раз в минуту
+     выжигал восемь перезапусков за ~9 минут и ронял живой поток в
+     карточку «Сигнал потерян»; ранний отказ (битый поток) по-прежнему
+     исчерпывает бюджет и честно уходит в резервы. */
   var VIDEO_RETRIES = 8;
   var VIDEO_RESTART_MS = 500;
+  var VIDEO_HEALTHY_SECONDS = 30;
 
   /* Потолки буфера: ~2 минуты отставания от эфира (roadmap §6).
      Проверенная на устройстве база — 40 c / 40e6; к ней модуль
@@ -984,9 +991,23 @@
       }, VIDEO_RESTART_MS);
     }
 
+    /* Здоровая сессия (эфир идёт дольше VIDEO_HEALTHY_SECONDS) снимает
+       усталость от прошлых попыток: один платформенный сбой декодера не
+       должен копиться через минуту успешного показа. Ранние отказы порог
+       не переходят и бюджет по-прежнему исчерпывают. */
+    function onHealthyTick() {
+      if (destroyed || !video) { return; }
+      var t = video.currentTime;
+      if (!(typeof t === 'number' && isFinite(t) && t >= VIDEO_HEALTHY_SECONDS)) { return; }
+      networkAttempts = 0;
+      mediaAttempts = 0;
+      videoAttempts = 0;
+    }
+
     function bindVideoError() {
       if (videoBound || !video || typeof video.addEventListener !== 'function') { return; }
       video.addEventListener('error', onVideoError, false);
+      video.addEventListener('timeupdate', onHealthyTick, false);
       videoBound = true;
     }
 
@@ -996,6 +1017,7 @@
         return;
       }
       video.removeEventListener('error', onVideoError, false);
+      video.removeEventListener('timeupdate', onHealthyTick, false);
       videoBound = false;
     }
 

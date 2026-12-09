@@ -34,9 +34,9 @@ assets/appicon/        icon-80 / icon-130 для webOS
 assets/playlists/      образец M3U: демо/тестовые потоки и пример формата
 assets/icons/          исходные SVG Lucide + SOURCE.txt + LICENSE
 tests/playlist.test.js 149 проверок парсера M3U и резолвера
-tests/epg.test.js      153 проверки XMLTV
+tests/epg.test.js      201 проверка XMLTV
 tests/catchup.test.js 176 проверок построения архивных URL
-tests/epglive.test.js 189 проверок загрузки/кеша/применения EPG
+tests/epglive.test.js 217 проверок загрузки/кеша/применения EPG
 tests/guide.test.js   252 проверки модели и DOM-сетки
 tests/xtream.test.js  180 проверок Xtream Codes
 tests/search.test.js  170 проверок поиска
@@ -45,9 +45,9 @@ tests/reminders.test.js 120 проверок напоминаний
 tests/companion.test.js 307 проверок LAN-прокси
 tests/luna.test.js    72 проверки моста PalmServiceBridge
 tests/remote.test.js  43 проверки карты кодов пульта
-tests/app-integration.test.js 52 проверки сквозной интеграции (плейлист↔каналы, EPG anchor)
-tests/mseplayer.test.js 170 проверок MSE-движка (hls.js подменён, без jsdom)
-tests/dom.smoke.js    370 проверок живого DOM (jsdom): пульт + интеграция
+tests/app-integration.test.js 125 проверок сквозной интеграции (плейлист↔каналы, EPG anchor)
+tests/mseplayer.test.js 370 проверок MSE-движка (hls.js подменён, без jsdom)
+tests/dom.smoke.js    470 проверок живого DOM (jsdom): пульт + интеграция
 tools/build_ipk.py     сборка .ipk без ares-cli (ar + два tar.gz)
 tools/companion/       опциональный LAN-прокси (dev, в .ipk не входит)
 tools/make_appicons.py перегенерация иконок из mascot.svg
@@ -109,8 +109,8 @@ python tools/make_appicons.py        # перерисовать иконки и�
 Проверить пакет не распаковывая:
 
 ```bash
-python tests/test_ipk.py               # 23 проверки: ar, control, раскладка, файлы из appinfo, script/link из index.html, состав, байты
-python tests/test_ipk.py --self-test   # + 23 саботаж-мутации: тест обязан поймать каждую поломку
+python tests/test_ipk.py               # 26 проверок: ar, control, раскладка, файлы из appinfo, script/link из index.html, состав, байты
+python tests/test_ipk.py --self-test   # + 26 саботаж-мутаций: тест обязан поймать каждую поломку
 python tests/test_ipk.py другой.ipk    # проверить произвольный файл
 ```
 
@@ -421,8 +421,8 @@ var list = OrbitEpg.programmesFor(epg.programmes, id);
 var nowNext = OrbitEpg.nowNext(list, Date.now());         // { now, next }
 ```
 
-Проверки: `node tests/epg.test.js ./js/epg.js` — 153 проверки; саботаж:
-`node tests/epg.test.js ./js/epg.js --self-test` — 28 мутаций, каждая обязана
+Проверки: `node tests/epg.test.js ./js/epg.js` — 201 проверка; саботаж:
+`node tests/epg.test.js ./js/epg.js --self-test` — 49 мутаций, каждая обязана
 уронить набор.
 
 ### 5.4 EPG в приложении: загрузка, кеш, сетка
@@ -707,9 +707,9 @@ python tools/build_ipk.py --list
 | Набор | Проверок | Саботаж-мутаций |
 |---|---:|---:|
 | playlist | 149 | 36 |
-| epg | 153 | 28 |
+| epg | 201 | 49 |
 | catchup | 176 | 59 |
-| epglive | 189 | 38 |
+| epglive | 217 | 51 |
 | guide | 252 | 41 |
 | xtream | 180 | 57 |
 | search | 170 | 37 |
@@ -718,12 +718,12 @@ python tools/build_ipk.py --list
 | companion | 307 | 29 |
 | luna | 72 | 9 |
 | remote | 43 | 7 |
-| mseplayer | 170 | 14 |
-| app-integration | 52 | 6 |
-| **модульные, всего** | **2141** | **417** |
-| DOM (jsdom) | 370 | 15 |
-| **JS, всего** | **2511** | **432** |
-| пакет (`test_ipk.py`) | 23 | 23 |
+| mseplayer | 370 | 41 |
+| app-integration | 125 | 19 |
+| **модульные, всего** | **2490** | **491** |
+| DOM (jsdom) | 470 | 24 |
+| **JS, всего** | **2960** | **515** |
+| пакет (`test_ipk.py`) | 26 | 26 |
 
 `_shots/` — рендеры четырёх экранов (Chrome headless, 1920×1080) от 2026-11-26;
 они старше текущих `app.js`/`style.css`, поэтому используйте их как референс

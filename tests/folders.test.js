@@ -210,7 +210,7 @@ function testModuleShape(source) {
     'getMembers', 'hasMember', 'addMember', 'removeMember', 'moveMember',
     'moveMemberUp', 'moveMemberDown', 'touch', 'getRecent', 'clearRecent',
     'getSort', 'setSort', 'getSortNames', 'defineSort', 'sortedChannels',
-    'groupedChannels', 'setChannels'
+    'groupedChannels', 'categoryFolders', 'setChannels'
   ];
   var index;
   var allFunctions = true;
@@ -651,6 +651,153 @@ function testGrouped(source) {
   same('query по группе', ids(f.sortedChannels({ query: 'спорт' })), ['beta']);
 }
 
+/* Фикстура для категорийных папок: три категории с новостями (явная
+   category, group и имя), спорт, кино и «прочее». Порядок в ростере
+   намеренно не совпадает ни с номером, ни с именем. */
+function categoryFixture() {
+  return [
+    { id: 'n-group', num: 20, name: 'Beta', group: 'Новости' },
+    { id: 's-one', num: 4, name: 'Match TV' },
+    { id: 'n-explicit', num: 10, name: 'Alpha', category: 'news' },
+    { id: 'm-one', num: 5, name: 'Кино HD' },
+    { id: 'n-name', num: 1, name: 'Euronews' },
+    { id: 'o-one', num: 6, name: 'Просто канал' }
+  ];
+}
+
+function testCategoryFolders(source) {
+  var env = makeEnv(source, { channels: categoryFixture() });
+  var f = env.folders.create(makeStorage(), {});
+  var expected = [
+    { id: 'cat:news', key: 'news', name: 'Новости', count: 3 },
+    { id: 'cat:sport', key: 'sport', name: 'Спорт', count: 1 },
+    { id: 'cat:movies', key: 'movies', name: 'Кино', count: 1 },
+    { id: 'cat:other', key: 'other', name: 'Другое', count: 1 }
+  ];
+  var newsNumber = ['n-name', 'n-explicit', 'n-group'];
+  var newsName = ['n-explicit', 'n-group', 'n-name'];
+  var folders = f.categoryFolders();
+  var groups;
+  var captured = null;
+  var list;
+  var countMatches = folders.length === 4;
+  var onlyNews;
+  var index;
+
+  same('categoryFolders: порядок таксономии, пустые пропущены', folders, expected);
+  for (index = 0; index < folders.length; index++) {
+    list = f.sortedChannels({ folder: folders[index].id });
+    if (list.length !== folders[index].count) {
+      countMatches = false;
+    }
+  }
+  truthy('categoryFolders: count совпадает с размером папки', countMatches);
+
+  /* Повтор id в ростере не должен раздувать счётчик: иначе плитка покажет
+     «4», а папка отфильтрует 3 канала, как в categoryMemberIds/allIds. */
+  var dupEnv = makeEnv(source, {
+    channels: categoryFixture().concat([
+      { id: 'n-group', num: 21, name: 'Beta Duplicate', group: 'Новости' }
+    ])
+  });
+  var dupFolders = dupEnv.folders.create(makeStorage(), {}).categoryFolders();
+  same('categoryFolders: дубликат id не раздувает счётчик', dupFolders[0],
+    { id: 'cat:news', key: 'news', name: 'Новости', count: 3 });
+  same('categoryFolders: дубликат id не дублирует папку', dupFolders.length, 4);
+
+  same('cat:news: только новости, порядок number',
+    ids(f.sortedChannels({ folder: 'cat:news' })), newsNumber);
+  same('cat:sport: только спорт', ids(f.sortedChannels({ folder: 'cat:sport' })),
+    ['s-one']);
+  same('cat:movies: только кино', ids(f.sortedChannels({ folder: 'cat:movies' })),
+    ['m-one']);
+  same('cat:other: только прочее', ids(f.sortedChannels({ folder: 'cat:other' })),
+    ['o-one']);
+  same('cat:kids: пустая категория -> []', f.sortedChannels({ folder: 'cat:kids' }), []);
+
+  list = f.sortedChannels({ folder: 'cat:news' });
+  onlyNews = list.length === 3;
+  for (index = 0; index < list.length; index++) {
+    if (f.assignCategory(list[index]) !== 'news') {
+      onlyNews = false;
+    }
+  }
+  truthy('cat:news: каждая запись — news (category, group и имя)', onlyNews);
+
+  same('cat:NEWS без регистра', ids(f.sortedChannels({ folder: 'cat:NEWS' })),
+    newsNumber);
+  same('CAT:News без регистра', ids(f.sortedChannels({ folder: 'CAT:News' })),
+    newsNumber);
+  same('cat:news с пробелами', ids(f.sortedChannels({ folder: '  cat:news  ' })),
+    newsNumber);
+
+  same('cat: пустой ключ -> []', f.sortedChannels({ folder: 'cat:' }), []);
+  same('cat:nope -> []', f.sortedChannels({ folder: 'cat:nope' }), []);
+  same('cat без ключа -> []', f.sortedChannels({ folder: 'cat' }), []);
+  same('просто news -> []', f.sortedChannels({ folder: 'news' }), []);
+  same('cat:nope без групп', f.groupedChannels({ folder: 'cat:nope' }), []);
+
+  f.defineSort('catctx', function (context) {
+    captured = context;
+    return function () { return 0; };
+  });
+  f.sortedChannels({ folder: 'CAT:News', sort: 'catctx' });
+  same('категорийная папка: контекст сорта', captured && [
+    captured.folderId,
+    captured.smart,
+    captured.folder,
+    captured.members
+  ], ['cat:news', false, null, ['n-group', 'n-explicit', 'n-name']]);
+
+  captured = null;
+  f.sortedChannels({ folder: 'cat:kids', sort: 'catctx' });
+  same('известная пустая категория: spec валиден', captured && captured.folderId,
+    'cat:kids');
+  captured = null;
+  f.sortedChannels({ folder: 'cat:nope', sort: 'catctx' });
+  same('неизвестный ключ: spec null (фабрика не вызвана)', captured, null);
+
+  groups = f.groupedChannels({ folder: 'cat:news' });
+  same('cat:news: ровно одна группа', groupKeys(groups), ['news']);
+  same('cat:news: заголовок и каналы группы',
+    [groupTitles(groups), ids(groups[0].channels)], [['Новости'], newsNumber]);
+  same('cat:kids: групп нет', f.groupedChannels({ folder: 'cat:kids' }), []);
+
+  same('cat:news + name сортирует внутри категории',
+    ids(f.sortedChannels({ folder: 'cat:news', sort: 'name' })), newsName);
+  same('cat:news + явный number', ids(f.sortedChannels({ folder: 'cat:news', sort: 'number' })),
+    newsNumber);
+  same('setSort name', f.setSort('name'), true);
+  same('cat:news: сохранённый сорт применён',
+    ids(f.sortedChannels({ folder: 'cat:news' })), newsName);
+
+  var roster = [
+    { id: 'a1', num: 1, name: 'Alpha News' },
+    { id: 's1', num: 2, name: 'Match TV' }
+  ];
+  var liveEnv = makeEnv(source, {});
+  var live = liveEnv.folders.create(makeStorage(), {
+    channels: function () { return roster; }
+  });
+  same('categoryFolders: счётчики источника-функции', live.categoryFolders(), [
+    { id: 'cat:news', key: 'news', name: 'Новости', count: 1 },
+    { id: 'cat:sport', key: 'sport', name: 'Спорт', count: 1 }
+  ]);
+  roster = roster.concat([{ id: 'a2', num: 3, name: 'Beta News' }]);
+  same('categoryFolders: счётчики живые без setChannels', live.categoryFolders(), [
+    { id: 'cat:news', key: 'news', name: 'Новости', count: 2 },
+    { id: 'cat:sport', key: 'sport', name: 'Спорт', count: 1 }
+  ]);
+  live.setChannels([{ id: 'only', num: 1, name: 'Кино HD' }]);
+  same('categoryFolders: setChannels меняет счётчики', live.categoryFolders(), [
+    { id: 'cat:movies', key: 'movies', name: 'Кино', count: 1 }
+  ]);
+
+  var emptyEnv = makeEnv(source, { channels: [] });
+  same('categoryFolders: пустой ростер', emptyEnv.folders.create(makeStorage(), {})
+    .categoryFolders(), []);
+}
+
 function testFavoritesInterop(source) {
   var env = makeEnv(source);
   var storage = makeStorage();
@@ -975,6 +1122,7 @@ function runSuite(source) {
   testRealRoster(source);
   testSorts(source);
   testGrouped(source);
+  testCategoryFolders(source);
   testFavoritesInterop(source);
   testPersistence(source);
   testSanitize(source);
@@ -1191,6 +1339,79 @@ var MUTATIONS = [
     replace: "      if (normalized === 'favorites') {\n" +
       '        return false;\n' +
       '      }'
+  },
+  {
+    name: 'categoryFolders показывает пустые категории',
+    search: '        if (counts[key]) {',
+    replace: '        if (true) {'
+  },
+  {
+    name: 'categoryFolders идёт против порядка таксономии',
+    search: '      for (index = 0; index < CATEGORIES.length; index++) {\n' +
+      '        key = CATEGORIES[index];\n' +
+      '        if (counts[key]) {',
+    replace: '      for (index = CATEGORIES.length - 1; index >= 0; index--) {\n' +
+      '        key = CATEGORIES[index];\n' +
+      '        if (counts[key]) {'
+  },
+  {
+    name: 'categoryFolders теряет префикс cat:',
+    search: '            id: CATEGORY_PREFIX + key,',
+    replace: '            id: key,'
+  },
+  {
+    name: 'categoryFolders отдаёт ключ вместо подписи',
+    search: '            name: categoryLabel(key),',
+    replace: '            name: key,'
+  },
+  {
+    name: 'categoryFolders считает всё как other',
+    search: '        key = assignCategory(list[index]);\n' +
+      '        if (!hasOwn(counts, key)) {',
+    replace: "        key = 'other';\n" +
+      '        if (!hasOwn(counts, key)) {'
+  },
+  {
+    name: 'categoryFolders кэширует счётчики навсегда',
+    search: '    function categoryFolders() {\n' +
+      '      var list = channelList();',
+    replace: '    function categoryFolders() {\n' +
+      '      if (state.categoryFolderCache) {\n' +
+      '        return state.categoryFolderCache.slice(0);\n' +
+      '      }\n' +
+      '      state.categoryFolderCache = buildCategoryFolders();\n' +
+      '      return state.categoryFolderCache.slice(0);\n' +
+      '    }\n' +
+      '\n' +
+      '    function buildCategoryFolders() {\n' +
+      '      var list = channelList();'
+  },
+  {
+    name: 'categoryFolders считает дубликаты id',
+    search: '        id = channelIdOf(list[index]);\n' +
+      '        if (hasOwn(seen, id)) { continue; }\n' +
+      '        seen[id] = true;\n',
+    replace: '        id = channelIdOf(list[index]);\n'
+  },
+  {
+    name: 'категорийная папка показывает все каналы',
+    search: '          members: categoryMemberIds(category)',
+    replace: '          members: allIds()'
+  },
+  {
+    name: 'categoryMemberIds не фильтрует по категории',
+    search: '        if (hasOwn(seen, id) || assignCategory(item) !== key) {',
+    replace: '        if (hasOwn(seen, id)) {'
+  },
+  {
+    name: 'категорийный id без учёта регистра',
+    search: '      category = categoryKeyFromId(lower);',
+    replace: '      category = categoryKeyFromId(id);'
+  },
+  {
+    name: 'неизвестный ключ категории принимается',
+    search: "    return hasOwn(CATEGORY_LABELS, key) ? key : '';",
+    replace: '    return key;'
   }
 ];
 

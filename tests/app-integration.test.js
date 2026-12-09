@@ -656,6 +656,227 @@ function runChecks(win, suite) {
       (!scope || !theme.getScopeOverride(scope)));
   });
 
+  /* --- 11. накладка настроек поверх «Главной»: стрелки и OK принадлежат
+     меню, а не лендингу (регресс: меню открывалось, но не управлялось). --- */
+  steps.push(function () {
+    APP.openHome();
+    equal('openHome вернул «Главную»', APP.state.screen, 'home');
+    APP.openSettings();
+    ok('настройки открылись поверх «Главной»',
+      hasClass($('settings-tray'), 'is-on'));
+    equal('фокус перешёл в зону настроек', APP.state.zone, 'settings');
+    var first = doc.querySelector('#settings-tray .q-pill.is-focused');
+    ok('первая строка настроек подсвечена', !!first,
+      first ? first.getAttribute('data-setting') : 'нет');
+    key(40);
+    var second = doc.querySelector('#settings-tray .q-pill.is-focused');
+    ok('DOWN двигает строку настроек, а не лендинг',
+      !!second && second.getAttribute('data-setting') === 'quality',
+      second ? second.getAttribute('data-setting') : 'нет');
+    ok('лендинг не перехватил фокус',
+      !doc.querySelector('#landing-root .is-focused'));
+    key(38);
+    var animBefore = APP.state.animations;
+    key(13);
+    ok('OK в настройках применяет параметр, а не открывает канал',
+      APP.state.animations === !animBefore);
+    key(13);
+    key(461);
+    ok('BACK закрыл настройки поверх «Главной»',
+      !hasClass($('settings-tray'), 'is-on'));
+    ok('«Главная» осталась активным экраном',
+      hasClass($('screen-home'), 'is-active'));
+    ok('кольцо фокуса вернулось на лендинг',
+      !!doc.querySelector('#landing-root .is-focused'));
+  });
+
+  /* --- 12. спиннер: короткое подвисание не мигает, а живой поток снимает
+     значок сам (регресс: «буферизация» висела, пока картинка играла). --- */
+  steps.push(function () {
+    APP.goPlayer();
+    APP.state.playing = true;
+    APP.state.paused = false;
+    var spinner = $('spinner');
+    var v = video();
+    ok('спиннер и видео на месте', !!spinner && !!v);
+    if (!spinner || !v) { return; }
+
+    /* предыдущие шаги оставили включённую загрузку; живой поток её снимает */
+    v.dispatchEvent(new win.Event('timeupdate'));
+    equal('timeupdate снимает застрявший спиннер',
+      hasClass(spinner, 'is-on'), false);
+    v.dispatchEvent(new win.Event('waiting'));
+    equal('waiting не показывает спиннер мгновенно',
+      hasClass(spinner, 'is-on'), false);
+
+    return waitUntil(function () { return hasClass(spinner, 'is-on'); }, 3000, 30)
+      .then(function (shown) {
+        ok('долгий waiting показывает спиннер', shown);
+        /* поток пошёл — timeupdate обязан снять значок */
+        v.dispatchEvent(new win.Event('timeupdate'));
+        equal('timeupdate живого потока снимает спиннер',
+          hasClass(spinner, 'is-on'), false);
+        /* waiting, за которым сразу идёт timeupdate: показа не будет */
+        v.dispatchEvent(new win.Event('waiting'));
+        v.dispatchEvent(new win.Event('timeupdate'));
+        return waitUntil(function () { return hasClass(spinner, 'is-on'); },
+          1000, 30).then(function (flashed) {
+          ok('отложенный показ отменён живым потоком', !flashed);
+        });
+      });
+  });
+
+  /* --- 13. панель по умолчанию — папки-категории: OK раскрывает папку,
+     BACK возвращает на слой папок, второй BACK — в плеер; лендинг
+     получает те же категории в ряду «Папки». --- */
+  steps.push(function () {
+    var folders = APP.folders();
+    var fine = !!(folders && typeof folders.assignCategory === 'function');
+    APP.goPlayer();
+    key(40);   /* DOWN */
+    ok('DOWN открывает панель', APP.state.screen === 'panel');
+    ok('фильтр панели по умолчанию — all',
+      APP.state.folderFilter === 'all' && APP.state.favoritesOnly === false,
+      APP.state.folderFilter);
+
+    var tiles = doc.querySelectorAll('#rail .card.is-folder');
+    ok('панель открывается папками категорий', tiles.length > 0, 'tiles=' + tiles.length);
+    equal('на слое папок нет карточек каналов',
+      doc.querySelectorAll('#rail .card[data-ch]').length, 0);
+    equal('зона channels собрана из плиток', APP.zones().channels, tiles.length);
+
+    var targetKey = fine ? folders.assignCategory(findChannel('demo1')) : '';
+    var tilesOk = true;
+    var targetTile = null;
+    var t, tile, id, label, count;
+    for (t = 0; t < tiles.length; t++) {
+      tile = tiles[t];
+      id = tile.getAttribute('data-folder') || '';
+      label = tile.querySelector('.card-txt');
+      count = tile.querySelector('.card-folder-count');
+      if (id.slice(0, 4) !== 'cat:' || !id.slice(4) || !label || !label.textContent ||
+          !count || !(parseInt(count.textContent, 10) > 0)) {
+        tilesOk = false;
+      }
+      if (id === 'cat:' + targetKey) { targetTile = tile; }
+    }
+    ok('у плиток есть cat:-id, имя и положительный счётчик', tilesOk);
+    ok('плитка категории демо-канала найдена', !!targetTile, 'cat=' + targetKey);
+
+    if (!targetTile) { targetTile = tiles[0]; }
+    var guard = 0;
+    while (doc.querySelector('#rail .card.is-focused') !== targetTile && guard < 12) {
+      key(39);   /* RIGHT по слою папок */
+      guard++;
+    }
+    ok('фокус доведён до нужной папки',
+      doc.querySelector('#rail .card.is-focused') === targetTile, 'guard=' + guard);
+    /* индекс покидаемого тайла среди плиток — эталон для позиции кольца
+       после BACK: восстановление обязано вернуть ровно на него */
+    var targetPos = -1;
+    for (t = 0; t < tiles.length; t++) {
+      if (tiles[t] === targetTile) { targetPos = t; }
+    }
+    ok('цель — не первая плитка: до неё шли вправо',
+      guard > 0 && targetPos > 0, 'guard=' + guard + ' pos=' + targetPos);
+
+    key(13);   /* OK на плитке папки */
+    ok('OK на папке не уводит в плеер', APP.state.screen === 'panel');
+    equal('OK убирает слой папок',
+      doc.querySelectorAll('#rail .card.is-folder').length, 0);
+    var cards = doc.querySelectorAll('#rail .card[data-ch]');
+    ok('в категории есть карточки каналов', cards.length > 0, 'cards=' + cards.length);
+    var onlyCat = true;
+    var at, ch, c;
+    for (c = 0; c < cards.length; c++) {
+      at = parseInt(cards[c].getAttribute('data-ch'), 10);
+      ch = APP.channels()[at];
+      if (!ch || (fine && folders.assignCategory(ch) !== targetKey)) { onlyCat = false; }
+    }
+    ok('ряд фильтрован по выбранной категории', onlyCat, 'cat=' + targetKey);
+    equal('фильтр панели — id категории',
+      APP.state.folderFilter, 'cat:' + targetKey);
+    ok('на #rail scope-класс категории, а не сырого cat:-id',
+      String($('rail').className).indexOf('orb-scope-folder-' + targetKey) >= 0,
+      $('rail').className);
+
+    /* BACK: категория -> слой папок, панель остаётся открытой */
+    var exitedId = APP.state.folderFilter;
+    key(461);
+    ok('BACK из категории оставляет панель', APP.state.screen === 'panel');
+    equal('BACK из категории возвращает фильтр all', APP.state.folderFilter, 'all');
+    ok('BACK показывает слой папок',
+      doc.querySelectorAll('#rail .card.is-folder').length > 0);
+    var focusedTile = doc.querySelector('#rail .card.is-focused[data-folder]');
+    var firstTile = doc.querySelector('#rail .card.is-folder');
+    var focusedPos = APP.state.idx.channels;
+    ok('фокус вернулся на плитку папки', !!focusedTile);
+    equal('фокус — на тайле закрытой категории, а не на первой плитке',
+      focusedTile ? focusedTile.getAttribute('data-folder') : '', exitedId);
+    equal('позиция кольца — индекс покинутого тайла', focusedPos, targetPos);
+    ok('кольцо не свалено на первую плитку ряда',
+      !!focusedTile && focusedTile !== firstTile && focusedPos > 0,
+      'focus=' + (focusedTile ? focusedTile.getAttribute('data-folder') : 'none') +
+        ' pos=' + focusedPos +
+        ' first=' + (firstTile ? firstTile.getAttribute('data-folder') : 'none'));
+
+    /* второй BACK со слоя папок — в плеер */
+    key(461);
+    ok('второй BACK выходит в плеер', APP.state.screen === 'player');
+
+    /* Лендинг: категории в ряду «Папки» по умолчанию, после умных папок */
+    APP.openHome();
+    equal('openHome открыл главную', APP.state.screen, 'home');
+    var folderEls = doc.querySelectorAll('#landing-root .ld-row-folders .ld-folder');
+    var ids = [];
+    for (t = 0; t < folderEls.length; t++) {
+      ids.push(folderEls[t].getAttribute('data-id'));
+    }
+    var catIndex = ids.indexOf('cat:' + targetKey);
+    ok('на лендинге есть папка категории', catIndex >= 0, ids.join(','));
+    ok('категории идут после умных папок',
+      catIndex > ids.indexOf('recent'), ids.join(','));
+    var expectCount = 0;
+    if (fine) {
+      for (c = 0; c < APP.channels().length; c++) {
+        if (folders.assignCategory(APP.channels()[c]) === targetKey) { expectCount++; }
+      }
+    }
+    equal('счётчик категории на лендинге живой',
+      catIndex >= 0
+        ? parseInt(folderEls[catIndex].querySelector('.ld-folder-count').textContent, 10)
+        : -1,
+      expectCount);
+
+    /* Имена папок — UI-строки, а не данные канала: английский выбор обязан
+       перевести и умные папки, и категории на лендинге и в панели. */
+    ok('OrbitI18n доступен тесту',
+      !!win.OrbitI18n && typeof win.OrbitI18n.setLocale === 'function');
+    win.OrbitI18n.setLocale('en');
+    var enNames = [];
+    var enFolderNames = doc.querySelectorAll(
+      '#landing-root .ld-row-folders .ld-folder-name');
+    for (t = 0; t < enFolderNames.length; t++) {
+      enNames.push(enFolderNames[t].textContent);
+    }
+    ok('английский: умные папки переведены',
+      enNames[0] === 'All channels' && enNames.indexOf('Favorites') >= 0,
+      enNames.join('|'));
+    ok('английский: категории переведены',
+      enNames.indexOf('News') >= 0 && enNames.indexOf('Новости') < 0,
+      enNames.join('|'));
+    APP.openFolder('all');
+    equal('английский: панель открыта', APP.state.screen, 'panel');
+    var enTiles = doc.querySelectorAll('#rail .card.is-folder .card-txt');
+    var enTileNames = [];
+    for (t = 0; t < enTiles.length; t++) { enTileNames.push(enTiles[t].textContent); }
+    ok('английский: плитки панели переведены',
+      enTileNames.indexOf('News') >= 0 && enTileNames.indexOf('Новости') < 0,
+      enTileNames.join('|'));
+    win.OrbitI18n.setLocale('ru');
+    APP.goPlayer();
+  });
+
   return runSteps(steps);
 }
 
@@ -697,7 +918,7 @@ var MUTATIONS = [
   {
     file: 'js/app.js',
     name: 'Fix 5: AUTO снова печатается как предпочтение',
-    search: "return (isFinite(q) && q > 0) ? (q + 'p') : 'AUTO';",
+    search: "return (isFinite(q) && q > 0) ? (q + 'p') : tr('quality.auto');",
     replace: "return (isFinite(q) && q > 0) ? (q + 'p') : (S.quality + 'p');"
   },
   {
@@ -721,6 +942,85 @@ var MUTATIONS = [
     name: 'метаданные: вариант теряет битрейт',
     search: '      if (item.vbr > 0) { info.vbr = bitrateKbps(item.vbr); }',
     replace: '      if (false) { info.vbr = bitrateKbps(item.vbr); }'
+  },
+  {
+    file: 'js/app.js',
+    name: 'Настройки над «Главной»: OK уходит в лендинг',
+    search: "    if (S.zone === 'settings' && trayVisible('settings')) {\n" +
+      '      settingsAct(Z.settings[S.idx.settings || 0]);\n      return;\n    }',
+    replace: "    if (false) {\n" +
+      '      settingsAct(Z.settings[S.idx.settings || 0]);\n      return;\n    }'
+  },
+  {
+    file: 'js/app.js',
+    name: 'Спиннер не снимается живым потоком',
+    search: '      if (!S.paused) { clearStallWatch(); setSpinner(false); }',
+    replace: '      if (!S.paused) { clearStallWatch(); }'
+  },
+  {
+    file: 'js/app.js',
+    name: 'Папки: OK на плитке проваливается в selectChannel/goPlayer',
+    search: '      var folderId = el.getAttribute(\'data-folder\');\n' +
+      '      if (folderId) { openFolder(folderId); return; }',
+    replace: '      var folderId = el.getAttribute(\'data-folder\');\n' +
+      '      if (false) { openFolder(folderId); return; }'
+  },
+  {
+    file: 'js/app.js',
+    name: 'Папки: BACK из категории уходит в плеер, а не на слой папок',
+    search: '    if (S.screen === \'panel\' &&\n' +
+      '        String(S.folderFilter || \'\').slice(0, 4).toLowerCase() === \'cat:\') {\n' +
+      '      var exitedFolder = S.folderFilter;\n' +
+      '      openFolder(\'all\');\n      focusFolderTile(exitedFolder);\n      return;\n    }',
+    replace: '    if (false &&\n' +
+      '        String(S.folderFilter || \'\').slice(0, 4).toLowerCase() === \'cat:\') {\n' +
+      '      var exitedFolder = S.folderFilter;\n' +
+      '      openFolder(\'all\');\n      focusFolderTile(exitedFolder);\n      return;\n    }'
+  },
+  {
+    file: 'js/app.js',
+    name: 'Папки: BACK из категории не возвращает кольцо на покинутую плитку',
+    search: "      openFolder('all');\n      focusFolderTile(exitedFolder);\n      return;",
+    replace: "      openFolder('all');\n      return;"
+  },
+  {
+    file: 'js/app.js',
+    name: 'Панель по умолчанию больше не рисует плитки папок',
+    search: '    entries = (forceLayer === true || S.screen === \'panel\') && panelFolderLayer()\n' +
+      '      ? categoryFolderEntries() : [];',
+    replace: '    entries = [];'
+  },
+  {
+    file: 'js/app.js',
+    name: 'Лендинг больше не получает категории в ряду «Папки»',
+    search: '    cats = categoryFolderEntries();\n' +
+      '    for (i = 0; i < cats.length; i++) {\n' +
+      '      out.push({ id: cats[i].id, name: cats[i].name, count: cats[i].count });\n' +
+      '    }',
+    replace: '    cats = categoryFolderEntries();\n' +
+      '    for (i = 0; i < 0; i++) {\n' +
+      '      out.push({ id: cats[i].id, name: cats[i].name, count: cats[i].count });\n' +
+      '    }'
+  },
+  {
+    file: 'js/app.js',
+    name: 'Папки: scope-класс ряда берёт сырой cat:-id',
+    search: "        railCls = theme.scopeClass('folder:' + folderKey);",
+    replace: "        railCls = theme.scopeClass('folder:' + folder);"
+  },
+  {
+    file: 'js/app.js',
+    name: 'Локализация папок: умные папки снова берут русское имя модели',
+    search: "        name: folderDisplayName('folders.' + folder.id, folder.name),",
+    replace: '        name: folder.name,'
+  },
+  {
+    file: 'js/app.js',
+    name: 'Локализация папок: категории снова берут русскую метку модели',
+    search: "          name: folderDisplayName('folders.cat.' + key, group.name ||\n" +
+      "            (hasFn(folders, 'categoryLabel') ? folders.categoryLabel(key) : key)),",
+    replace: "          name: group.name ||\n" +
+      "            (hasFn(folders, 'categoryLabel') ? folders.categoryLabel(key) : key),"
   }
 ];
 

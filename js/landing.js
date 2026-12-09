@@ -93,30 +93,65 @@
   var CHANNEL_LIMIT = 12;
   var DEFAULT_TICK_MS = 30000;
 
-  var WEEKDAYS = ['воскресенье', 'понедельник', 'вторник', 'среда',
-    'четверг', 'пятница', 'суббота'];
-  var MONTHS = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня',
-    'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
-
   var QUICK_ACTIONS = [
     { type: 'search', label: 'Поиск' },
     { type: 'guide', label: 'Гид' },
     { type: 'settings', label: 'Настройки' }
   ];
 
-  var EMPTY_COPY = {
-    favorites: {
-      title: 'НЕТ ИЗБРАННЫХ',
-      sub: 'Зелёная кнопка на канале добавит его сюда.'
-    },
-    folders: {
-      title: 'НЕТ ПАПОК',
-      sub: 'Группы каналов появятся, когда загрузится плейлист.'
-    },
-    channels: {
-      title: 'НЕТ КАНАЛОВ',
-      sub: 'Загрузите плейлист в настройках.'
-    }
+  /* Запасной русский словарь. Экран берёт строки из window.OrbitI18n
+     (js/locales/*.js) по ключам landing.*; этот словарь отвечает, когда
+     движка нет (юнит-тесты, аварийная сборка) или в языке ещё нет ключа.
+     Плюральные записи — {one, few, many}, как в js/i18n.js для ru. */
+  var FALLBACK_STRINGS = {
+    'landing.title': 'ГЛАВНАЯ',
+    'landing.aria': 'Главная',
+    'landing.quick.search': 'Поиск',
+    'landing.quick.guide': 'Гид',
+    'landing.quick.settings': 'Настройки',
+    'landing.hero.emptyTitle': 'Нет последнего канала',
+    'landing.hero.emptySub': 'Выберите канал в списке — он появится здесь.',
+    'landing.onAir': 'В эфире',
+    'landing.liveNow': 'Прямой эфир',
+    'landing.liveChannel': 'Живой канал',
+    'landing.watch': 'Смотреть',
+    'landing.channelFallback': 'Канал {num}',
+    'landing.stat.channels': { one: 'канал', few: 'канала', many: 'каналов' },
+    'landing.stat.folders': { one: 'папка', few: 'папки', many: 'папок' },
+    'landing.stat.favorites': 'в избранном',
+    'landing.row.favorites': 'Избранное',
+    'landing.row.folders': 'Папки',
+    'landing.row.channels': 'Сейчас в эфире',
+    'landing.empty.favorites.title': 'НЕТ ИЗБРАННЫХ',
+    'landing.empty.favorites.sub': 'Зелёная кнопка на канале добавит его сюда.',
+    'landing.empty.folders.title': 'НЕТ ПАПОК',
+    'landing.empty.folders.sub': 'Группы каналов появятся, когда загрузится плейлист.',
+    'landing.empty.channels.title': 'НЕТ КАНАЛОВ',
+    'landing.empty.channels.sub': 'Загрузите плейлист в настройках.',
+    'landing.empty.generic.title': 'ПУСТО',
+    'landing.hint.arrows': 'Стрелки — выбор',
+    'landing.hint.ok': 'OK — открыть',
+    'landing.hint.back': 'BACK — выход',
+    'landing.date': '{weekday}, {day} {month}',
+    'landing.weekday0': 'воскресенье',
+    'landing.weekday1': 'понедельник',
+    'landing.weekday2': 'вторник',
+    'landing.weekday3': 'среда',
+    'landing.weekday4': 'четверг',
+    'landing.weekday5': 'пятница',
+    'landing.weekday6': 'суббота',
+    'landing.month0': 'января',
+    'landing.month1': 'февраля',
+    'landing.month2': 'марта',
+    'landing.month3': 'апреля',
+    'landing.month4': 'мая',
+    'landing.month5': 'июня',
+    'landing.month6': 'июля',
+    'landing.month7': 'августа',
+    'landing.month8': 'сентября',
+    'landing.month9': 'октября',
+    'landing.month10': 'ноября',
+    'landing.month11': 'декабря'
   };
 
   /* ------------------------------------------------------------
@@ -319,6 +354,27 @@
     return many;
   }
 
+  /* Строка из запасного словаря: {name} подставляется из params,
+     числовой params — это {n}, как в OrbitI18n.t. */
+  function fallbackText(key, params) {
+    var entry = hasOwn(FALLBACK_STRINGS, key) ? FALLBACK_STRINGS[key] : '';
+    var options = {};
+    if (typeof params === 'number') {
+      options = { n: params };
+    } else if (params && typeof params === 'object') {
+      options = params;
+    }
+    if (entry && typeof entry === 'object') {
+      entry = plural(options.n, entry.one, entry.few, entry.many);
+    }
+    if (typeof entry !== 'string') {
+      return key;
+    }
+    return entry.replace(/\{([a-zA-Z0-9_]+)\}/g, function (match, name) {
+      return hasOwn(options, name) ? String(options[name]) : match;
+    });
+  }
+
   function formatClock(ms) {
     var date = new Date(ms);
     if (!isFinite(date.getTime())) {
@@ -327,13 +383,18 @@
     return pad2(date.getHours()) + ':' + pad2(date.getMinutes());
   }
 
-  function formatDate(ms) {
+  /* Порядок частей даты различается по языкам: шаблон landing.date
+     собирает их (ru/en/kk — «weekday, day month», zh — «month day日»). */
+  function formatDate(ms, tr) {
     var date = new Date(ms);
     if (!isFinite(date.getTime())) {
       return '';
     }
-    return WEEKDAYS[date.getDay()] + ', ' + date.getDate() + ' ' +
-      MONTHS[date.getMonth()];
+    return tr('landing.date', {
+      weekday: tr('landing.weekday' + date.getDay()),
+      day: date.getDate(),
+      month: tr('landing.month' + date.getMonth())
+    });
   }
 
   /* ------------------------------------------------------------
@@ -375,7 +436,7 @@
     return [];
   }
 
-  function normalizeChannel(raw, index) {
+  function normalizeChannel(raw, index, tr) {
     var src = raw;
     var num = toNumber(src.num, NaN);
     var id, name, group, folderId, epg, epgId, keys;
@@ -388,7 +449,7 @@
     }
     name = trimText(src.name);
     if (!name) {
-      name = 'Канал ' + num;
+      name = tr('landing.channelFallback', { num: num });
     }
     group = trimText(src.group);
     folderId = toKey(src.folderId) || toKey(src.folder);
@@ -655,7 +716,7 @@
     return null;
   }
 
-  function buildModel(deps, now) {
+  function buildModel(deps, now, tr) {
     var source = deps || {};
     var rawChannels = toList(source.channels);
     var channels = [];
@@ -665,7 +726,7 @@
       if (!rawChannels[i] || typeof rawChannels[i] !== 'object') {
         continue;
       }
-      channels.push(normalizeChannel(rawChannels[i], channels.length));
+      channels.push(normalizeChannel(rawChannels[i], channels.length, tr));
     }
     epgIndex = buildEpgIndex(source.epg);
     for (i = 0; i < channels.length; i++) {
@@ -717,6 +778,24 @@
     var timer = 0;
     var destroyed = false;
     var themeClasses = [];
+
+    /* ---------- локаль ---------- */
+
+    /* deps.t — тестовый шов; в приложении строка идёт из OrbitI18n,
+       а ключ, которого в языке нет, падает в запасной русский словарь:
+       экран никогда не печатает «landing.*» вместо текста. */
+    function tr(key, params) {
+      var value = '';
+      if (isFunction(deps.t)) {
+        value = deps.t(key, params);
+      } else if (root.OrbitI18n && isFunction(root.OrbitI18n.t)) {
+        value = root.OrbitI18n.t(key, params);
+      }
+      if (typeof value === 'string' && value && value !== key) {
+        return value;
+      }
+      return fallbackText(key, params);
+    }
 
     /* ---------- часы и «сейчас» ---------- */
 
@@ -801,7 +880,7 @@
         clockEl.textContent = formatClock(time);
       }
       if (dateEl) {
-        dateEl.textContent = formatDate(time);
+        dateEl.textContent = formatDate(time, tr);
       }
       updateProgress(time);
     }
@@ -1173,18 +1252,19 @@
       var quick = makeEl(doc, 'div', 'ld-quick');
       var i, keyEl;
       clockEl = textEl(doc, 'div', 'ld-clock', formatClock(model.now));
-      dateEl = textEl(doc, 'div', 'ld-date', formatDate(model.now));
+      dateEl = textEl(doc, 'div', 'ld-date', formatDate(model.now, tr));
       mast.appendChild(clockEl);
       mast.appendChild(dateEl);
       mast.appendChild(makeEl(doc, 'div', 'ld-mast-vrule'));
-      mast.appendChild(textEl(doc, 'div', 'ld-title', 'ГЛАВНАЯ'));
+      mast.appendChild(textEl(doc, 'div', 'ld-title', tr('landing.title')));
       zoneRoots.quick = quick;
       for (i = 0; i < QUICK_ACTIONS.length; i++) {
         keyEl = makeEl(doc, 'div', 'ld-key');
         keyEl.setAttribute('data-zone', 'quick');
         keyEl.setAttribute('data-index', String(i));
         keyEl.setAttribute('data-id', QUICK_ACTIONS[i].type);
-        keyEl.appendChild(textEl(doc, 'span', 'ld-key-label', QUICK_ACTIONS[i].label));
+        keyEl.appendChild(textEl(doc, 'span', 'ld-key-label',
+          tr('landing.quick.' + QUICK_ACTIONS[i].type)));
         quick.appendChild(keyEl);
         zoneEls.quick.push(keyEl);
       }
@@ -1245,19 +1325,19 @@
         body.appendChild(textEl(doc, 'span', 'ld-hero-name', channel.name));
         live = makeEl(doc, 'span', 'ld-hero-live');
         live.appendChild(makeEl(doc, 'span', 'ld-live-dot'));
-        live.appendChild(doc.createTextNode('В эфире'));
+        live.appendChild(doc.createTextNode(tr('landing.onAir')));
         card.appendChild(live);
         body.appendChild(textEl(doc, 'span', 'ld-hero-now',
-          channel.now ? channel.now.title : 'Прямой эфир'));
+          channel.now ? channel.now.title : tr('landing.liveNow')));
         if (channel.now && isFinite(channel.now.start) && isFinite(channel.now.stop)) {
           timeText = formatClock(channel.now.start) + '–' + formatClock(channel.now.stop);
         } else if (channel.group) {
           timeText = channel.group;
         } else {
-          timeText = 'Живой канал';
+          timeText = tr('landing.liveChannel');
         }
         body.appendChild(textEl(doc, 'span', 'ld-hero-time', timeText));
-        body.appendChild(textEl(doc, 'span', 'ld-hero-stamp', 'Смотреть'));
+        body.appendChild(textEl(doc, 'span', 'ld-hero-stamp', tr('landing.watch')));
         card.appendChild(body);
         progressEl = makeEl(doc, 'span', 'ld-progress');
         progressFillEl = makeEl(doc, 'span', 'ld-progress-fill');
@@ -1267,9 +1347,9 @@
       } else {
         card.className = 'ld-hero-card is-empty';
         card.appendChild(textEl(doc, 'span', 'ld-hero-empty-title',
-          'Нет последнего канала'));
+          tr('landing.hero.emptyTitle')));
         card.appendChild(textEl(doc, 'span', 'ld-hero-empty-sub',
-          'Выберите канал в списке — он появится здесь.'));
+          tr('landing.hero.emptySub')));
       }
       band.appendChild(card);
       band.appendChild(buildStats());
@@ -1282,13 +1362,13 @@
       var rows = [
         {
           num: model.channels.length,
-          label: plural(model.channels.length, 'канал', 'канала', 'каналов')
+          label: tr('landing.stat.channels', model.channels.length)
         },
         {
           num: model.folders.length,
-          label: plural(model.folders.length, 'папка', 'папки', 'папок')
+          label: tr('landing.stat.folders', model.folders.length)
         },
-        { num: model.favorites.length, label: 'в избранном' }
+        { num: model.favorites.length, label: tr('landing.stat.favorites') }
       ];
       var i, row;
       for (i = 0; i < rows.length; i++) {
@@ -1328,17 +1408,23 @@
       el.setAttribute('data-id', channel.id);
       el.appendChild(textEl(doc, 'span', 'ld-chip-num', padNumber(channel.num)));
       el.appendChild(textEl(doc, 'span', 'ld-chip-name', channel.name));
-      nowText = channel.now ? channel.now.title : (channel.group || 'Прямой эфир');
+      nowText = channel.now ? channel.now.title
+        : (channel.group || tr('landing.liveNow'));
       el.appendChild(textEl(doc, 'span', 'ld-chip-now', nowText));
       return el;
     }
 
     function buildEmpty(zone) {
-      var copy = EMPTY_COPY[zone] || { title: 'ПУСТО', sub: '' };
+      var known = zone === 'favorites' || zone === 'folders' ||
+        zone === 'channels';
+      var base = 'landing.empty.' + (known ? zone : 'generic');
+      var subKey = base + '.sub';
+      var sub = tr(subKey);
       var box = makeEl(doc, 'div', 'ld-empty');
-      box.appendChild(textEl(doc, 'span', 'ld-empty-title', copy.title));
-      if (copy.sub) {
-        box.appendChild(textEl(doc, 'span', 'ld-empty-sub', copy.sub));
+      box.appendChild(textEl(doc, 'span', 'ld-empty-title', tr(base + '.title')));
+      /* ключа подписи может не быть — тогда строки-заглушки не будет */
+      if (sub && sub !== subKey) {
+        box.appendChild(textEl(doc, 'span', 'ld-empty-sub', sub));
       }
       return box;
     }
@@ -1379,9 +1465,9 @@
     function buildFooter() {
       var foot = makeEl(doc, 'div', 'ld-foot');
       var hint = makeEl(doc, 'span', 'ld-hint');
-      hint.appendChild(textEl(doc, 'span', 'ld-hint-item', 'Стрелки — выбор'));
-      hint.appendChild(textEl(doc, 'span', 'ld-hint-item', 'OK — открыть'));
-      hint.appendChild(textEl(doc, 'span', 'ld-hint-item', 'BACK — выход'));
+      hint.appendChild(textEl(doc, 'span', 'ld-hint-item', tr('landing.hint.arrows')));
+      hint.appendChild(textEl(doc, 'span', 'ld-hint-item', tr('landing.hint.ok')));
+      hint.appendChild(textEl(doc, 'span', 'ld-hint-item', tr('landing.hint.back')));
       foot.appendChild(hint);
       foot.appendChild(textEl(doc, 'span', 'ld-foot-brand', 'POTATO IPTV'));
       return foot;
@@ -1396,7 +1482,7 @@
       var initial;
       emptyNode(rootEl);
       applyTheme();
-      model = buildModel(deps, nowMs());
+      model = buildModel(deps, nowMs(), tr);
       zoneEls = { quick: [], hero: [], favorites: [], folders: [], channels: [] };
       zoneRoots = {};
       railEls = {};
@@ -1409,9 +1495,12 @@
       focusedEl = null;
       rootEl.appendChild(buildMast());
       rootEl.appendChild(buildHero());
-      rootEl.appendChild(buildRow('favorites', 'Избранное', model.favorites, 'ticket'));
-      rootEl.appendChild(buildRow('folders', 'Папки', model.folders, 'folder'));
-      rootEl.appendChild(buildRow('channels', 'Сейчас в эфире', model.top, 'chip'));
+      rootEl.appendChild(buildRow('favorites', tr('landing.row.favorites'),
+        model.favorites, 'ticket'));
+      rootEl.appendChild(buildRow('folders', tr('landing.row.folders'),
+        model.folders, 'folder'));
+      rootEl.appendChild(buildRow('channels', tr('landing.row.channels'),
+        model.top, 'chip'));
       rootEl.appendChild(buildFooter());
       appendRules();
       initial = pickInitial();
@@ -1501,7 +1590,7 @@
 
     rootEl = makeEl(doc, 'div', 'landing');
     rootEl.setAttribute('role', 'main');
-    rootEl.setAttribute('aria-label', 'Главная');
+    rootEl.setAttribute('aria-label', tr('landing.aria'));
     rootEl.setAttribute('data-screen', 'landing');
     containerNode.appendChild(rootEl);
     render();

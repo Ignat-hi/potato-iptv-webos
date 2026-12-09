@@ -139,6 +139,24 @@ The table is data in `js/folders.js` (`CATEGORY_KEYWORDS`); extend it there, not
 in `app.js`. `OrbitFolders.categories` is a copy; `categoryLabel(id)` returns
 the Russian label.
 
+### 3.1 Category folders (virtual)
+
+Every taxonomy bucket is also addressable as a read-only virtual folder with the
+id `cat:<key>` (e.g. `cat:news`). Matching is trimmed and case-insensitive
+(`CAT:News` normalizes to `cat:news`); an unknown key (`cat:`, `cat:nope`) is an
+unknown folder, so `sortedChannels` returns `[]` exactly as for any bad id.
+
+- `folderSpec('cat:<key>')` yields a non-smart spec with `category: <key>` and
+  the live member ids of that category; the existing sort/view path is reused.
+- `sortedChannels({folder:'cat:<key>', sort?, query?})` returns only channels
+  whose `assignCategory()` is that key, sorted by the current sort.
+- `groupedChannels({folder:'cat:<key>'})` returns zero or one group.
+- `categoryFolders()` lists non-empty buckets in taxonomy order as
+  `{ id:'cat:<key>', key, name: categoryLabel(key), count }`, recomputed from
+  the current roster on every call.
+- Category folders are virtual: `getFolder`/`getMembers`/`hasMember` and the
+  membership mutators do not recognize them; the UI reads `categoryFolders()`.
+
 ---
 
 ## 4. Sort registry
@@ -317,6 +335,23 @@ No debounce is required: the roster is small and all calls are synchronous,
 in-memory array work (stable merge sort, no DOM, no storage writes except on
 mutations).
 
+### 5.7 Category folders in the UI (landed 2026-12-08)
+
+- The channel panel's default view (`folderFilter === 'all'`, favorites off)
+  renders one tile per `categoryFolders()` entry: `.card.is-folder` with
+  `data-folder="cat:<key>"`, the category name and its live count on the
+  ticket stub. Tiles stay in the `channels` zone, so D-pad/pointer navigation
+  and `scrollRail` are unchanged.
+- OK on a tile enters `sortedChannels({folder: 'cat:<key>'})`; BACK returns to
+  the folder layer with the ring on the tile just exited. A second BACK leaves
+  the panel. Empty categories are not rendered.
+- The landing «Папки» row order is smart folders → category folders → custom
+  folders; a smart `all` opens the folder layer, a category opens its filtered
+  panel.
+- Category folders are read-only: membership actions on `cat:` ids are
+  refused, and the theme scope for a category is `folder:<key>` (not the raw
+  `cat:<key>` id), so existing per-folder accents apply.
+
 ---
 
 ## 6. API summary
@@ -330,8 +365,9 @@ Instance: `getFolders`, `getFolder`, `getSmartFolders`, `getSmartFolder`,
 `moveFolderUp/Down`, `getMembers`, `hasMember`, `addMember`, `removeMember`,
 `moveMember`, `moveMemberUp/Down`, `touch`/`markWatched`, `getRecent`,
 `clearRecent`, `getSort`, `setSort`, `getSortNames`, `defineSort`,
-`sortedChannels`, `groupedChannels`, `setChannels`, `assignCategory`,
-`categoryLabel`, plus data copies `categories`, `version`, `key`.
+`sortedChannels`, `groupedChannels`, `categoryFolders`, `setChannels`,
+`assignCategory`, `categoryLabel`, plus data copies `categories`, `version`,
+`key`.
 
 Return conventions: mutating methods return `true`/`false`; `createFolder`
 returns the folder copy or `null`; `getFolder`/`getSmartFolder` return a copy
@@ -350,10 +386,13 @@ node tests/folders.test.js ./js/folders.js --self-test
 python -I tools/lint.py
 ```
 
-The normal run checks 255 assertions: CRUD, defaults, category fixtures and the
+The normal run checks 287 assertions: CRUD, defaults, category fixtures and the
 real `js/channels.js` roster, every built-in sort, custom sorts and their
 fallback, stability, source-array immutability, favorites interop against the
-real `orbit.favorites.v1` key, persistence round-trip, schema sanitization and
-storage failures. `--self-test` applies 27 one-line mutations (unstable merge,
-internal arrays returned, category loss, favorites-key collision, membership
-duplication, missing writes, ...); every mutant must fail at least one check.
+real `orbit.favorites.v1` key, persistence round-trip, schema sanitization,
+storage failures, and the `cat:<key>` virtual category folders (including
+duplicate roster ids not inflating a tile's count). `--self-test` applies 38
+one-line mutations (unstable merge, internal arrays returned, category loss,
+favorites-key collision, membership duplication, missing writes, stale category
+counts, unknown category accepted, duplicate-id overcount, ...); every mutant
+must fail at least one check.

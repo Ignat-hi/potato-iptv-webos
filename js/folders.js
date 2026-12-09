@@ -62,6 +62,7 @@
  *   defineSort(name, factory)       -> boolean (instance-local override)
  *   sortedChannels({folder, sort, query}) -> array
  *   groupedChannels({folder, sort, query}) -> [{key, title, channels}]
+ *   categoryFolders()               -> [{id, key, name, count}] (live counts)
  *   setChannels(array|function)     -> boolean
  *
  * Folder model: { id, name, order, members: [channelId] }. Ids are generated
@@ -93,6 +94,16 @@
  * Name/group matching lowercases, folds ё to е, strips punctuation and
  * matches stems ("новост", "спорт", "кино", "documentary", ...). Two-letter
  * Latin words (dw, rt, cnn, ...) match only as whole words.
+ *
+ * Category folders: the id form is cat:<key>, where <key> is one of the
+ * categories. The whole id is matched case-insensitively and the key is
+ * normalized to its canonical spelling ("CAT:News" -> "cat:news"). A known
+ * key yields a spec { id: 'cat:<key>', smart: false, category: <key>,
+ * members: [...] } whose members are computed live from assignCategory();
+ * an unknown key or a malformed id ("cat:", "cat:nope") yields no spec, so
+ * sortedChannels()/groupedChannels() return [] exactly like an unknown folder
+ * id. Category folders are read-only: getMembers()/addMember() do not accept
+ * them, and categoryFolders() lists the non-empty buckets as tiles.
  *
  * Sorts:
  *   number    channel.num, else roster index + 1; then name, then id;
@@ -144,6 +155,7 @@
     other: 'Другое'
   };
   var CATEGORY_RANK = Object.create(null);
+  var CATEGORY_PREFIX = 'cat:';
 
   var SMART_IDS = Object.create(null);
   var SMART_LABELS = {
@@ -418,6 +430,16 @@
 
   function categoryLabel(id) {
     return hasOwn(CATEGORY_LABELS, id) ? CATEGORY_LABELS[id] : CATEGORY_LABELS.other;
+  }
+
+  /* "cat:News" / "CAT:news" -> "news"; anything else -> ''. */
+  function categoryKeyFromId(lower) {
+    var key;
+    if (lower.slice(0, CATEGORY_PREFIX.length) !== CATEGORY_PREFIX) {
+      return '';
+    }
+    key = lower.slice(CATEGORY_PREFIX.length);
+    return hasOwn(CATEGORY_LABELS, key) ? key : '';
   }
 
   /* ---------------------------------------------------------------
@@ -948,6 +970,28 @@
       return out;
     }
 
+    /* Channel ids whose live assignCategory() is the given key, in roster
+       order, deduplicated like allIds(). Recomputed on every call: category
+       buckets must follow setChannels() and the source function. */
+    function categoryMemberIds(key) {
+      var list = channelList();
+      var out = [];
+      var seen = Object.create(null);
+      var index;
+      var item;
+      var id;
+      for (index = 0; index < list.length; index++) {
+        item = list[index];
+        id = channelIdOf(item);
+        if (hasOwn(seen, id) || assignCategory(item) !== key) {
+          continue;
+        }
+        seen[id] = true;
+        out.push(id);
+      }
+      return out;
+    }
+
     function buildNumberMap(list) {
       var map = Object.create(null);
       var index;
@@ -1415,6 +1459,7 @@
     function folderSpec(folderId) {
       var id = toId(folderId);
       var lower = id.toLowerCase();
+      var category;
       var folder;
       if (!id || lower === 'all') {
         return { id: 'all', smart: true, members: allIds() };
@@ -1424,6 +1469,15 @@
       }
       if (lower === 'recent') {
         return { id: 'recent', smart: true, members: state.recent.slice(0) };
+      }
+      category = categoryKeyFromId(lower);
+      if (category) {
+        return {
+          id: CATEGORY_PREFIX + category,
+          smart: false,
+          category: category,
+          members: categoryMemberIds(category)
+        };
       }
       folder = findFolder(id);
       if (!folder) {
@@ -1538,6 +1592,43 @@
       return groups;
     }
 
+    /* Non-empty category buckets in taxonomy order, live from the roster:
+       [{ id: 'cat:news', key: 'news', name: 'Новости', count: 3 }, ...].
+       Counts are recomputed on every call, like category folder membership.
+       Ids are deduplicated exactly like categoryMemberIds/allIds: a repeated
+       roster id must not make count disagree with the filtered bucket size. */
+    function categoryFolders() {
+      var list = channelList();
+      var counts = Object.create(null);
+      var seen = Object.create(null);
+      var out = [];
+      var index;
+      var key;
+      var id;
+      for (index = 0; index < list.length; index++) {
+        id = channelIdOf(list[index]);
+        if (hasOwn(seen, id)) { continue; }
+        seen[id] = true;
+        key = assignCategory(list[index]);
+        if (!hasOwn(counts, key)) {
+          counts[key] = 0;
+        }
+        counts[key] = counts[key] + 1;
+      }
+      for (index = 0; index < CATEGORIES.length; index++) {
+        key = CATEGORIES[index];
+        if (counts[key]) {
+          out.push({
+            id: CATEGORY_PREFIX + key,
+            key: key,
+            name: categoryLabel(key),
+            count: counts[key]
+          });
+        }
+      }
+      return out;
+    }
+
     function setChannels(source) {
       if (typeof source === 'function' || isArray(source)) {
         channelSource = source;
@@ -1579,6 +1670,7 @@
       defineSort: defineSort,
       sortedChannels: sortedChannels,
       groupedChannels: groupedChannels,
+      categoryFolders: categoryFolders,
       setChannels: setChannels
     };
   }

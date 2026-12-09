@@ -185,6 +185,16 @@
     errorMode: false,
     themeTarget: '',      /* 'global' | 'ch' | 'folder' — что правит колесо */
     themeScope: '',       /* scope-ключ выбранной цели редактора */
+    customEditorOpen: false,
+    brandEditorOpen: false,
+    customEditId: '',     /* id правимого своего канала ('' — добавление) */
+    customErrorKey: '',   /* i18n-ключ последней ошибки формы */
+    brandChannelId: '',   /* канал, которому правим имя/иконку */
+    brandIcon: undefined, /* undefined — не трогали, null — сброс */
+    brandGridStart: 0,
+    brandGridCount: 0,
+    brandSaveIdx: 0,
+    brandCancelIdx: 0,
     pendingSeek: 0,
     uiHidden: false,
     pointerActive: false,
@@ -210,7 +220,7 @@
     trayHover: '',
     timers: {
       banner: 0, watchdog: 0, toast: 0, splash: 0, ui: 0,
-      reminders: 0, epg: 0, stall: 0, pointer: 0, tw: 0
+      reminders: 0, epg: 0, stall: 0, pointer: 0, tw: 0, spinner: 0
     }
   };
 
@@ -237,6 +247,31 @@
   var themeBusy = false;   /* защита от рекурсии theme.subscribe */
   var railThemeClass = '';   /* .orb-scope-* на контейнере ряда */
   var playerThemeClass = ''; /* .orb-scope-* на контейнере плеера */
+  /* Что сейчас лежит в #rail: слой папок или карточки каналов и для какого
+     фильтра. openPanel сверяет это с состоянием, чтобы не пересобирать
+     3000 карточек ради смены слоя/папки. */
+  var railFolderLayer = false;
+  var railFilter = '';
+
+  /* Редакторы: поля, на которых живёт платформенная клавиатура, и
+     сетка иконок брендинга (колонок ровно столько же, сколько в CSS). */
+  var EDITOR_FIELD_IDS = ['custom-name', 'custom-url', 'custom-cat', 'brand-name'];
+  var BRAND_COLS = 10;
+  var CUSTOM_ERROR_KEYS = {
+    'name-required': 'custom.error.nameRequired',
+    'name-invalid': 'custom.error.nameInvalid',
+    'name-too-long': 'custom.error.nameTooLong',
+    'url-required': 'custom.error.urlRequired',
+    'url-invalid': 'custom.error.urlInvalid',
+    'url-too-long': 'custom.error.urlTooLong',
+    'category-invalid': 'custom.error.categoryInvalid',
+    'category-too-long': 'custom.error.categoryTooLong',
+    'icon-invalid': 'custom.error.iconInvalid',
+    'icon-too-long': 'custom.error.iconTooLong',
+    'limit': 'custom.error.limit',
+    'patch': 'custom.error.patch',
+    'not-found': 'custom.error.notFound'
+  };
 
   var Z = {
     header: [], player: [], quality: [],
@@ -534,6 +569,7 @@
     var entry;
     var id;
     var ident;
+    var customUrl;
     if (custom && hasFn(custom, 'entries')) { groups.push(custom.entries()); }
     for (gi = 0; gi < groups.length; gi++) {
       if (!groups[gi] || typeof groups[gi].length !== 'number') { continue; }
@@ -545,6 +581,16 @@
         ident = channelIdentity(src);
         if (ident && idents['#' + ident]) { continue; }
         entry = mergeStreamCandidates(copyRawEntry(src));
+        /* Свои каналы приходят без engine. HLS-адрес играем через MSE:
+           нативный <video src="….m3u8"> на webOS 3.0 мастер-плейлист не
+           открывает (MEDIA_ERR_SRC_NOT_SUPPORTED), а hls.js разбирает его
+           сам. Остальные адреса остаются нативному пути. */
+        if (id && id.indexOf('custom:') === 0 && !entry.engine) {
+          customUrl = entry.streams && entry.streams['0'];
+          if (typeof customUrl === 'string' && /\.m3u8(\?|$)/i.test(customUrl)) {
+            entry.engine = 'mse';
+          }
+        }
         if (id) { ids['#' + id] = true; }
         if (ident) { idents['#' + ident] = true; }
         out.push(entry);
@@ -680,9 +726,16 @@
     var player = $('screen-player');
     var railCls = '';
     var playerCls = '';
+    var folder = S.folderFilter || '';
+    /* Папка-категория живёт в теме под ключом категории, а не сырым
+       'cat:<key>': override'ы папок (theme.setChannelFolder) пишутся
+       именно по assignCategory(). */
+    var folderKey = folder.slice(0, 4).toLowerCase() === 'cat:' ? folder.slice(4) : '';
     if (theme && hasFn(theme, 'scopeClass')) {
-      if (S.folderFilter && S.folderFilter !== 'all' && S.folderFilter !== 'favorites') {
-        railCls = theme.scopeClass('folder:' + S.folderFilter);
+      if (folderKey) {
+        railCls = theme.scopeClass('folder:' + folderKey);
+      } else if (folder && folder !== 'all' && folder !== 'favorites') {
+        railCls = theme.scopeClass('folder:' + folder);
       } else if (ch) {
         railCls = theme.scopeClass('ch:' + ch.id);
       }
@@ -809,6 +862,78 @@
     return size;
   }
 
+  /* Верхний уровень панели: «все» и не избранное — это слой папок.
+     Фильтр избранного и папки-категории/свои папки показывают каналы. */
+  function panelFolderLayer() {
+    return S.folderFilter === 'all' && !S.favoritesOnly;
+  }
+
+  /* Фильтр, которым собран текущий ряд: избранное — самостоятельный
+     вид, иначе id папки/категории. По нему openPanel понимает, что ряд
+     устарел, даже если слой (карточки) формально тот же. */
+  function railViewKey() {
+    return S.favoritesOnly ? 'favorites' : (S.folderFilter || 'all');
+  }
+
+  /* Имя системной папки на языке интерфейса: модель отдаёт русские метки,
+     а t() при отсутствии ключа возвращает сам ключ — сравниваем и падаем
+     на метку модели, чтобы английская сборка не показывала «folders.all». */
+  function folderDisplayName(key, fallback) {
+    var value = tr(key);
+    return (typeof value === 'string' && value && value !== key) ? value : fallback;
+  }
+
+  /* Непустые категории как папки панели: [{id, key, name, count}].
+     Живой запрос к js/folders.js на каждый рендер: ростер меняется
+     импортом/Xtream/своими каналами, и кэш между рендерами протух бы.
+     categoryFolders() — новый API; groupedChannels({folder:'all'}) —
+     фолбэк для сборок без него. */
+  function categoryFolderEntries() {
+    var folders = foldersApi();
+    var out = [];
+    var list;
+    var group;
+    var key;
+    var i;
+    if (!folders) { return out; }
+    if (hasFn(folders, 'categoryFolders')) {
+      list = folders.categoryFolders() || [];
+      for (i = 0; i < list.length; i++) {
+        group = list[i];
+        if (!group || !group.count) { continue; }
+        key = group.key || '';
+        if (!key) {
+          key = String(group.id || '');
+          key = key.slice(0, 4).toLowerCase() === 'cat:' ? key.slice(4) : '';
+        }
+        if (!key) { continue; }
+        out.push({
+          id: 'cat:' + key,
+          key: key,
+          name: folderDisplayName('folders.cat.' + key, group.name ||
+            (hasFn(folders, 'categoryLabel') ? folders.categoryLabel(key) : key)),
+          count: group.count
+        });
+      }
+      return out;
+    }
+    if (!hasFn(folders, 'groupedChannels')) { return out; }
+    list = folders.groupedChannels({ folder: 'all' }) || [];
+    for (i = 0; i < list.length; i++) {
+      group = list[i];
+      if (!group || !group.key || !group.channels || !group.channels.length) { continue; }
+      out.push({
+        id: 'cat:' + group.key,
+        key: group.key,
+        name: folderDisplayName('folders.cat.' + group.key, group.title ||
+          (hasFn(folders, 'categoryLabel')
+            ? folders.categoryLabel(group.key) : group.key)),
+        count: group.channels.length
+      });
+    }
+    return out;
+  }
+
   var RAIL_LOGO_HEAD = 12;
   var RAIL_LOGO_BEHIND = 8;
   var RAIL_LOGO_AHEAD = 24;
@@ -884,10 +1009,27 @@
     return out;
   }
 
-  function renderRail() {
+  function renderRail(forceLayer) {
     var rail = $('rail');
+    var entries;
     if (!rail) { return; }
     emptyNode(rail);
+
+    /* Верхний уровень панели — папки-категории. Пока панель закрыта,
+       ряд остаётся канальным: лендинг/тесты читают его как карусель, а
+       открытие панели всё равно сверяет слой (openPanel) и перерисует.
+       forceLayer — openPanel уже знает, что слой меняется. Если модель не
+       даёт ни одной непустой категории (нет js/folders.js), честно падаем
+       на прежний ряд каналов, а не в пустую панель. */
+    entries = (forceLayer === true || S.screen === 'panel') && panelFolderLayer()
+      ? categoryFolderEntries() : [];
+    if (entries.length) {
+      renderFolderRail(rail, entries);
+      railFolderLayer = true;
+      finishRail(entries.length);
+      return;
+    }
+    railFolderLayer = false;
 
     var fav = favoritesStore();
     /* Хэш избранного собираем один раз: fav.has — линейный поиск по
@@ -992,11 +1134,57 @@
       rail.appendChild(card);
     }
 
+    finishRail(shown);
+  }
+
+  /* Папка-категория на полке: тот же билет 300x360, что и .card (метрики
+     не трогаем — карусель и scrollRail считают по CARD_W/CARD_GAP), но
+     вместо логотипа — имя категории и счётчик на «корешке». data-folder —
+     единственный признак действия в activate(); зона channels собирается
+     по fz-channels, как у карточек. */
+  function renderFolderRail(rail, entries) {
+    var theme = themeApi();
+    var i, entry, card, inner, txt, count, scope;
+    for (i = 0; i < entries.length; i++) {
+      entry = entries[i];
+
+      card = document.createElement('div');
+      card.className = 'card is-folder fz-channels';
+      if (theme && hasFn(theme, 'scopeClass')) {
+        scope = theme.scopeClass('folder:' + entry.key);
+        if (scope) { card.className += ' ' + scope; }
+      }
+      card.setAttribute('data-folder', entry.id);
+
+      inner = document.createElement('div');
+      inner.className = 'card-in';
+
+      txt = document.createElement('div');
+      txt.className = 'card-txt';
+      txt.style.fontSize = cardFontSize(entry.name) + 'px';
+      txt.textContent = entry.name;
+      inner.appendChild(txt);
+
+      /* счётчик — на «корешке» билета, как номер канала */
+      count = document.createElement('div');
+      count.className = 'card-num card-folder-count';
+      count.textContent = String(entry.count);
+
+      card.appendChild(inner);
+      card.appendChild(count);
+      rail.appendChild(card);
+    }
+  }
+
+  /* Общий хвост рендера ряда: окно логотипов, пустое состояние, лендинг.
+     shown — сколько элементов реально легло в #rail (карточки или папки). */
+  function finishRail(shown) {
+    var emptySub = $('panel-empty-sub');
+    railFilter = railViewKey();
     /* первые RAIL_LOGO_HEAD карточек уже получили src при сборке */
     railLogoFrom = shown ? 0 : -1;
     railLogoTo = shown ? Math.min(shown - 1, RAIL_LOGO_HEAD - 1) : -1;
 
-    var emptySub = $('panel-empty-sub');
     if (emptySub) {
       if (S.favoritesOnly) {
         emptySub.textContent = 'в избранном пусто — нажмите зелёную кнопку на канале';
@@ -1006,6 +1194,9 @@
         emptySub.textContent = 'плейлист не загружен или пуст';
       }
     }
+    /* слой папок с непустыми тайлами — это не «нет каналов»: shown считает
+       и папки, поэтому заглушка включается только на действительно пустом
+       ряду (пустой ростер/пустая папка/пустое избранное) */
     toggleClass($('panel-empty'), 'is-on', shown === 0);
     refreshHome();
   }
@@ -1015,9 +1206,13 @@
      фоновое обновление EPG/плейлиста оставляло панель без кольца. */
   function refreshRail() {
     var keepCh = null;
+    var keepFolder = null;
     if (S.screen === 'panel') {
       var current = (Z.channels || [])[S.idx.channels || 0];
-      if (current) { keepCh = current.getAttribute('data-ch'); }
+      if (current) {
+        keepCh = current.getAttribute('data-ch');
+        keepFolder = current.getAttribute('data-folder');
+      }
     }
     renderRail();
     rebuildZones();
@@ -1028,6 +1223,12 @@
     if (keepCh !== null) {
       for (i = 0; i < list.length; i++) {
         if (list[i].getAttribute('data-ch') === keepCh) { pos = i; break; }
+      }
+    }
+    /* слой папок: кольцо остаётся на той же папке после перерисовки */
+    if (pos < 0 && keepFolder !== null) {
+      for (i = 0; i < list.length; i++) {
+        if (list[i].getAttribute('data-folder') === keepFolder) { pos = i; break; }
       }
     }
     if (pos < 0) { pos = channelDomIndex(S.channel); }
@@ -1127,7 +1328,7 @@
 
   function rebuildZones() {
     var names = ['header', 'player', 'quality', 'tw', 'channels', 'panelbar', 'settings',
-      'error', 'searchbar', 'searchinput', 'search'];
+      'error', 'searchbar', 'searchinput', 'search', 'custom', 'brand'];
     var i, j, items, live;
     for (i = 0; i < names.length; i++) {
       items = qsa('.fz-' + names[i]);
@@ -1231,6 +1432,11 @@
     if (!el) { return; }
     toggleClass(el, 'is-on', !!visible);
     if (!visible && S.trayHover === which) { S.trayHover = ''; }
+  }
+
+  function trayVisible(which) {
+    var el = $(which + '-tray');
+    return !!(el && hasClass(el, 'is-on'));
   }
 
   /* ---------- автоскрытие шапки и нижней панели ----------
@@ -1341,6 +1547,12 @@
   }
 
   function openPanel() {
+    /* Ряд мог быть собран для другого слоя (карточки каналов, пока панель
+       была закрыта). Сверяем слой дешёвой проверкой и пересобираем ряд
+       только при реальной смене: renderRail на 3000 каналах — секунды. */
+    if (railFolderLayer !== panelFolderLayer() || railFilter !== railViewKey()) {
+      renderRail(true);
+    }
     showScreen('panel');
     /* showScreen уже пересобрал зоны — второй rebuild только тратил время */
     /* S.channel — глобальный индекс, а зона каналов может быть отфильтрована
@@ -1375,6 +1587,7 @@
     var out = [];
     var smart;
     var custom;
+    var cats;
     var i;
     var folder;
     if (!f) { return out; }
@@ -1384,10 +1597,16 @@
       folder = smart[i];
       out.push({
         id: folder.id,
-        name: folder.name,
+        name: folderDisplayName('folders.' + folder.id, folder.name),
         count: (folder.members && typeof folder.members.length === 'number')
           ? folder.members.length : (folder.count || 0)
       });
+    }
+    /* Категории — папки по умолчанию: сразу после умных, до своих.
+       Счётчики из того же живого запроса, что и тайлы панели. */
+    cats = categoryFolderEntries();
+    for (i = 0; i < cats.length; i++) {
+      out.push({ id: cats[i].id, name: cats[i].name, count: cats[i].count });
     }
     for (i = 0; i < custom.length; i++) {
       folder = custom[i];
@@ -1464,15 +1683,33 @@
     showScreen('home');
   }
 
-  /* Папка с лендинга: фильтруем панель и открываем её. */
+  /* Папка с лендинга/тайла: фильтруем панель и открываем её. Ряд собран
+     под ЦЕЛЕВОЙ слой (forceLayer), поэтому openPanel не пересобирает его
+     второй раз; зоны перестроит showScreen внутри openPanel. */
   function openFolder(id) {
     S.folderFilter = id || 'all';
     S.favoritesOnly = (S.folderFilter === 'favorites');
     syncFavoritesButton();
     syncThemeScopes();
-    renderRail();
-    rebuildZones();
+    renderRail(true);
     openPanel();
+  }
+
+  /* Вернуть кольцо на конкретный тайл папки после перерисовки ряда.
+     Молча false, если тайла нет (ростер или набор категорий сменился):
+     тогда остаётся фокус, который выставил openPanel. */
+  function focusFolderTile(folderId) {
+    var list = Z.channels || [];
+    var i;
+    if (!folderId) { return false; }
+    for (i = 0; i < list.length; i++) {
+      if (list[i].getAttribute('data-folder') === folderId) {
+        if (!setFocus('channels', i)) { return false; }
+        scrollRail(true);
+        return true;
+      }
+    }
+    return false;
   }
 
   function openQuality() {
@@ -1524,6 +1761,20 @@
 
   /* ---- редактор акцента: колесо HSV из js/theme.js ---- */
 
+  /* Подпись редактора акцента: зависит от цели и локали. */
+  function themeNoteText() {
+    var ch = currentChannel();
+    var cat;
+    if (S.themeTarget === 'ch' && ch) {
+      return tr('theme.noteChannel', { name: viewName(ch) });
+    }
+    if (S.themeTarget === 'folder') {
+      cat = channelFolderId(ch);
+      if (cat) { return tr('theme.noteFolder', { folder: cat }); }
+    }
+    return tr('theme.noteGlobal');
+  }
+
   function openThemeEditor(target) {
     var theme = themeApi();
     var host = $('theme-wheel');
@@ -1541,7 +1792,7 @@
     ch = currentChannel();
     if (target === 'ch' || target === 'folder') {
       if (!ch) {
-        toast('Сначала выберите канал');
+        toast(tr('toast.selectChannelFirst'));
         return;
       }
     }
@@ -1549,7 +1800,7 @@
     if (target === 'folder') {
       cat = channelFolderId(ch);
       if (!cat) {
-        toast('У канала нет папки');
+        toast(tr('toast.noChannelFolder'));
         return;
       }
       scope = 'folder:' + cat;
@@ -1562,15 +1813,7 @@
     S.themeTarget = target;
     S.themeScope = scope;
     note = $('theme-editor-note');
-    if (note) {
-      if (target === 'ch') {
-        note.textContent = 'акцент канала «' + viewName(ch) + '» · BACK — отмена';
-      } else if (target === 'folder') {
-        note.textContent = 'акцент папки «' + cat + '» · BACK — отмена';
-      } else {
-        note.textContent = 'глобальный акцент · BACK — отмена';
-      }
-    }
+    if (note) { note.textContent = themeNoteText(); }
     WHEEL = window.OrbitTheme.createColorWheel({
       size: 360,
       h: hsv.h,
@@ -1606,12 +1849,12 @@
       }
       can = theme.canSetScope(scope, { accent: hex });
       if (!can || can.ok === false) {
-        toast('Цвет не проходит по контрасту');
+        toast(tr('theme.contrast'));
         return;
       }
       applied = theme.setScopeOverride(scope, { accent: hex });
       if (applied < 0) {
-        toast('Цвет не проходит по контрасту');
+        toast(tr('theme.contrast'));
         return;
       }
     } else {
@@ -1619,7 +1862,7 @@
          не должен попасть в тему даже по ошибке пульта */
       can = hasFn(theme, 'canSet') ? theme.canSet('accent', hex) : { ok: true };
       if (!can || can.ok === false) {
-        toast('Цвет не проходит по контрасту');
+        toast(tr('theme.contrast'));
         return;
       }
       theme.set('accent', hex);
@@ -1641,6 +1884,542 @@
     if (S.screen === 'player') { setFocus('player', S.idx.player); }
   }
 
+  /* ------------------------------------------------------------
+     6.1 редакторы: свой канал и имя/иконка канала
+     ------------------------------------------------------------ */
+
+  function setFieldValue(id, value) {
+    var el = $(id);
+    if (el) { el.value = value; }
+  }
+
+  function fieldValue(id) {
+    var el = $(id);
+    return el ? el.value : '';
+  }
+
+  function focusEditorField(id) {
+    var el = $(id);
+    if (el && typeof el.focus === 'function') {
+      try { el.focus(); } catch (e) { note(e); }
+    }
+  }
+
+  function blurEditorFields() {
+    var i;
+    var el;
+    for (i = 0; i < EDITOR_FIELD_IDS.length; i++) {
+      el = $(EDITOR_FIELD_IDS[i]);
+      if (el && typeof el.blur === 'function') {
+        try { el.blur(); } catch (e) { note(e); }
+      }
+    }
+  }
+
+  /* Пока целью события остаётся INPUT, remote.js отдаёт стрелки полю;
+     чтобы выйти из поля в зону, его надо действительно размыть. */
+  function blurIfEditorField() {
+    var active = document.activeElement;
+    var i;
+    if (!active) { return; }
+    for (i = 0; i < EDITOR_FIELD_IDS.length; i++) {
+      if (active === $(EDITOR_FIELD_IDS[i])) {
+        blurEditorFields();
+        return;
+      }
+    }
+  }
+
+  function closeEditors() {
+    if (S.themeEditorOpen) { closeThemeEditor(); }
+    closeCustomEditor();
+    closeBrandEditor();
+  }
+
+  /* Любой модальный редактор перекрывает служебные клавиши пульта:
+     канал не должен переключаться за открытой формой. */
+  function editorOpen() {
+    return !!(S.themeEditorOpen || S.customEditorOpen || S.brandEditorOpen);
+  }
+
+  function customErrorKey(code) {
+    var key = code ? CUSTOM_ERROR_KEYS[code] : '';
+    return key || 'custom.error.generic';
+  }
+
+  function showCustomError(key) {
+    var el = $('custom-error');
+    S.customErrorKey = key || '';
+    if (!el) { return; }
+    el.textContent = key ? tr(key) : '';
+    toggleClass(el, 'is-on', !!key);
+  }
+
+  function applyCustomLimits() {
+    var api = window.OrbitCustomChannels;
+    var limits = (api && api.limits) ? api.limits : {};
+    var pairs = [
+      ['custom-name', limits.name || 64],
+      ['custom-url', limits.url || 2048],
+      ['custom-cat', limits.category || 48]
+    ];
+    var i;
+    var el;
+    for (i = 0; i < pairs.length; i++) {
+      el = $(pairs[i][0]);
+      if (el) { el.setAttribute('maxlength', String(pairs[i][1])); }
+    }
+  }
+
+  function renderCustomList() {
+    var api = customChannelsApi();
+    var box = $('custom-list');
+    var list;
+    var i;
+    var item;
+    var row;
+    var btn;
+    var del;
+    if (!box) { return; }
+    emptyNode(box);
+    list = (api && hasFn(api, 'list')) ? api.list() : [];
+    if (!list.length) {
+      var empty = document.createElement('div');
+      empty.className = 'ce-list-empty';
+      empty.textContent = tr('custom.listEmpty');
+      box.appendChild(empty);
+      return;
+    }
+    for (i = 0; i < list.length; i++) {
+      item = list[i];
+      row = document.createElement('div');
+      row.className = 'ce-row';
+      btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'ce-item fz-custom';
+      btn.setAttribute('data-custom-id', item.id);
+      btn.textContent = item.name + '  ·  ' + item.url;
+      row.appendChild(btn);
+      del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'ce-del fz-custom';
+      del.setAttribute('data-custom-del', item.id);
+      del.setAttribute('aria-label', tr('custom.delete') + ' ' + item.name);
+      del.textContent = tr('custom.delete');
+      row.appendChild(del);
+      box.appendChild(row);
+    }
+  }
+
+  function openCustomEditor() {
+    var api = customChannelsApi();
+    var host = $('custom-editor');
+    if (S.errorMode) { return; }
+    if (!api || !host) {
+      toast(tr('error.moduleMissing', { module: 'js/customchannels.js' }));
+      return;
+    }
+    if (S.guideOpen) { closeGuide(); }
+    if (S.searchOpen) { closeSearch(); }
+    closeSettings();
+    closeQuality();
+    S.customEditorOpen = true;
+    S.customEditId = '';
+    S.customErrorKey = '';
+    applyCustomLimits();
+    setFieldValue('custom-name', '');
+    setFieldValue('custom-url', '');
+    setFieldValue('custom-cat', '');
+    showCustomError('');
+    renderCustomList();
+    addClass(host, 'is-on');
+    rebuildZones();
+    setFocus('custom', 0);
+    focusEditorField('custom-name');
+  }
+
+  function closeCustomEditor() {
+    if (!S.customEditorOpen) { return; }
+    S.customEditorOpen = false;
+    S.customEditId = '';
+    S.customErrorKey = '';
+    removeClass($('custom-editor'), 'is-on');
+    blurEditorFields();
+    rebuildZones();
+    focusAfterOverlay();
+  }
+
+  function prefillCustom(id) {
+    var api = customChannelsApi();
+    var item = (api && hasFn(api, 'get')) ? api.get(id) : null;
+    if (!item) { return; }
+    S.customEditId = item.id;
+    setFieldValue('custom-name', item.name || '');
+    setFieldValue('custom-url', item.url || '');
+    setFieldValue('custom-cat', item.category || '');
+    showCustomError('');
+    focusEditorField('custom-name');
+  }
+
+  /* После add/edit/remove ростер пересобирается целиком: записи модуля
+     попадают в rawRoster(), поэтому канал сразу выбирается по id. */
+  function afterCustomRosterChange() {
+    initChannels();
+    renderRail();
+    renderCustomList();
+    rebuildZones();
+    refreshHome();
+    /* ростер мог укоротиться (удаление последнего канала) — шапка не должна
+       показывать исчезнувший канал */
+    updateHeader(currentChannel());
+    syncThemeScopes();
+    setFocus('custom', 0);
+  }
+
+  function saveCustom() {
+    var api = customChannelsApi();
+    var wasEdit = !!S.customEditId;
+    var res;
+    var name = fieldValue('custom-name');
+    var url = fieldValue('custom-url');
+    var category = fieldValue('custom-cat');
+    if (!api) {
+      showCustomError('custom.error.generic');
+      return;
+    }
+    res = wasEdit ?
+      api.edit(S.customEditId, { name: name, url: url, category: category }) :
+      api.add({ name: name, url: url, category: category });
+    if (!res || res.ok !== true) {
+      showCustomError(customErrorKey(res ? res.error : ''));
+      return;
+    }
+    S.customEditId = '';
+    showCustomError('');
+    setFieldValue('custom-name', '');
+    setFieldValue('custom-url', '');
+    setFieldValue('custom-cat', '');
+    afterCustomRosterChange();
+    toast(tr(wasEdit ? 'custom.saved' : 'custom.added'));
+  }
+
+  function deleteCustom(id) {
+    var api = customChannelsApi();
+    if (!api || !hasFn(api, 'remove') || !api.remove(id)) {
+      showCustomError('custom.error.notFound');
+      return;
+    }
+    if (S.customEditId === id) {
+      S.customEditId = '';
+      setFieldValue('custom-name', '');
+      setFieldValue('custom-url', '');
+      setFieldValue('custom-cat', '');
+    }
+    showCustomError('');
+    afterCustomRosterChange();
+    toast(tr('custom.deleted'));
+  }
+
+  function customAct() {
+    var list = Z.custom || [];
+    var el = list[S.idx.custom || 0];
+    var id;
+    if (!el) { return; }
+    id = el.getAttribute('data-custom-del');
+    if (id) { deleteCustom(id); return; }
+    id = el.getAttribute('data-custom-id');
+    if (id) { prefillCustom(id); return; }
+    if (el.id === 'custom-save') { saveCustom(); return; }
+    if (el.id === 'custom-cancel') { closeCustomEditor(); return; }
+    if (el.id === 'custom-name' || el.id === 'custom-url' || el.id === 'custom-cat') {
+      focusEditorField(el.id);
+    }
+  }
+
+  function navCustom(dir) {
+    blurIfEditorField();
+    stepIndex('custom', (dir === 'up' || dir === 'left') ? -1 : 1);
+  }
+
+  /* ---- имя и иконка канала ---- */
+
+  function brandStoredIcon() {
+    var brand = brandingApi();
+    var entry;
+    if (!brand || !S.brandChannelId || !hasFn(brand, 'get')) { return null; }
+    entry = brand.get(S.brandChannelId);
+    return (entry && entry.icon) ? entry.icon : null;
+  }
+
+  function markBrandCurrent() {
+    var host = $('brand-icons');
+    var tiles;
+    var want;
+    var i;
+    var tile;
+    var kind;
+    if (!host) { return; }
+    want = (S.brandIcon === undefined) ? brandStoredIcon() : S.brandIcon;
+    tiles = qsa('.brand-tile', host);
+    for (i = 0; i < tiles.length; i++) {
+      tile = tiles[i];
+      kind = tile.getAttribute('data-brand-kind');
+      if (want === null || want === undefined) {
+        toggleClass(tile, 'is-current', kind === 'reset');
+      } else if (kind === 'png') {
+        toggleClass(tile, 'is-current',
+          want.kind === 'png' && want.src === tile.getAttribute('data-brand-src'));
+      } else if (kind === 'emoji') {
+        toggleClass(tile, 'is-current',
+          want.kind === 'emoji' && want.char === tile.getAttribute('data-brand-char'));
+      } else {
+        removeClass(tile, 'is-current');
+      }
+    }
+  }
+
+  function brandTile(kind, attr, value, text) {
+    var tile = document.createElement('button');
+    tile.type = 'button';
+    tile.className = 'brand-tile fz-brand';
+    tile.setAttribute('data-brand-kind', kind);
+    if (attr) { tile.setAttribute(attr, value); }
+    if (text) { tile.textContent = text; }
+    return tile;
+  }
+
+  function renderBrandIcons() {
+    var host = $('brand-icons');
+    var api = window.OrbitBranding || {};
+    var pack = api.iconPack || [];
+    var groups = api.emojiGroups || [];
+    var group;
+    var item;
+    var tile;
+    var img;
+    var title;
+    var i;
+    var j;
+    if (!host) { return; }
+    emptyNode(host);
+    title = document.createElement('div');
+    title.className = 'brand-group-title';
+    title.textContent = tr('brand.pack');
+    host.appendChild(title);
+    tile = brandTile('reset', null, null, tr('brand.reset'));
+    addClass(tile, 'is-reset');
+    host.appendChild(tile);
+    for (i = 0; i < pack.length; i++) {
+      tile = brandTile('png', 'data-brand-src', pack[i].src, '');
+      tile.setAttribute('aria-label',
+        tr('brand.iconAria', { label: pack[i].label || pack[i].id || '' }));
+      img = document.createElement('img');
+      img.setAttribute('src', pack[i].src);
+      img.setAttribute('alt', '');
+      tile.appendChild(img);
+      host.appendChild(tile);
+    }
+    title = document.createElement('div');
+    title.className = 'brand-group-title';
+    title.textContent = tr('brand.emoji');
+    host.appendChild(title);
+    for (i = 0; i < groups.length; i++) {
+      group = groups[i];
+      if (!group || !group.items) { continue; }
+      for (j = 0; j < group.items.length; j++) {
+        item = group.items[j];
+        if (!item || !item.char) { continue; }
+        tile = brandTile('emoji', 'data-brand-char', item.char, item.char);
+        tile.setAttribute('aria-label',
+          tr('brand.iconAria', { label: item.label || item.char }));
+        host.appendChild(tile);
+      }
+    }
+    markBrandCurrent();
+  }
+
+  function computeBrandGrid() {
+    var list = Z.brand || [];
+    var start = -1;
+    var count = 0;
+    var i;
+    for (i = 0; i < list.length; i++) {
+      if (list[i].getAttribute && list[i].getAttribute('data-brand-kind') !== null) {
+        if (start < 0) { start = i; }
+        count++;
+      }
+    }
+    S.brandGridStart = start < 0 ? 0 : start;
+    S.brandGridCount = count;
+    S.brandSaveIdx = 0;
+    S.brandCancelIdx = 0;
+    for (i = 0; i < list.length; i++) {
+      if (list[i].id === 'brand-save') { S.brandSaveIdx = i; }
+      if (list[i].id === 'brand-cancel') { S.brandCancelIdx = i; }
+    }
+  }
+
+  function openBrandEditor() {
+    var brand = brandingApi();
+    var host = $('brand-editor');
+    var ch = currentChannel();
+    var entry;
+    var view;
+    var nameEl;
+    if (S.errorMode) { return; }
+    if (!brand || !host) {
+      toast(tr('error.moduleMissing', { module: 'js/branding.js' }));
+      return;
+    }
+    if (!ch) {
+      toast(tr('toast.selectChannelFirst'));
+      return;
+    }
+    if (S.guideOpen) { closeGuide(); }
+    if (S.searchOpen) { closeSearch(); }
+    closeSettings();
+    closeQuality();
+    S.brandEditorOpen = true;
+    S.brandChannelId = ch.id;
+    S.brandIcon = undefined;
+    entry = hasFn(brand, 'get') ? brand.get(ch.id) : null;
+    view = hasFn(brand, 'resolve') ? brand.resolve(ch) : null;
+    nameEl = $('brand-name');
+    if (nameEl) {
+      nameEl.value = (entry && entry.name) ? entry.name :
+        ((view && view.name) ? view.name : (ch.name || ch.id));
+    }
+    renderBrandIcons();
+    addClass(host, 'is-on');
+    rebuildZones();
+    computeBrandGrid();
+    setFocus('brand', 0);
+    focusEditorField('brand-name');
+  }
+
+  function closeBrandEditor() {
+    if (!S.brandEditorOpen) { return; }
+    S.brandEditorOpen = false;
+    S.brandChannelId = '';
+    S.brandIcon = undefined;
+    S.brandGridStart = 0;
+    S.brandGridCount = 0;
+    removeClass($('brand-editor'), 'is-on');
+    blurEditorFields();
+    rebuildZones();
+    focusAfterOverlay();
+  }
+
+  function selectBrandTile(el) {
+    var kind = el.getAttribute('data-brand-kind');
+    if (kind === 'reset') {
+      S.brandIcon = null;
+    } else if (kind === 'png') {
+      S.brandIcon = { kind: 'png', src: el.getAttribute('data-brand-src') };
+    } else if (kind === 'emoji') {
+      S.brandIcon = { kind: 'emoji', char: el.getAttribute('data-brand-char') };
+    } else {
+      return;
+    }
+    markBrandCurrent();
+  }
+
+  function saveBrand() {
+    var brand = brandingApi();
+    var id = S.brandChannelId;
+    var name = fieldValue('brand-name');
+    var ch;
+    var bannerName;
+    if (!brand || !id) { return; }
+    if (hasFn(brand, 'setName')) { brand.setName(id, name); }
+    if (S.brandIcon !== undefined && hasFn(brand, 'setIcon')) {
+      if (S.brandIcon === null) {
+        if (hasFn(brand, 'clearIcon')) { brand.clearIcon(id); }
+      } else if (S.brandIcon.kind === 'png') {
+        brand.setIcon(id, { kind: 'png', src: S.brandIcon.src });
+      } else if (S.brandIcon.kind === 'emoji') {
+        brand.setIcon(id, { kind: 'emoji', char: S.brandIcon.char });
+      }
+    }
+    ch = currentChannel();
+    renderRail();
+    rebuildZones();
+    updateHeader(ch);
+    /* баннер не перезапускаем (это был бы ложный «переход»), но имя в нём
+       должно быть уже новым, если он ещё висит на экране */
+    bannerName = $('banner-name');
+    if (bannerName && ch) { bannerName.textContent = viewName(ch); }
+    refreshHome();
+    syncThemeScopes();
+    toast(tr('brand.saved'));
+    closeBrandEditor();
+  }
+
+  function brandAct() {
+    var list = Z.brand || [];
+    var el = list[S.idx.brand || 0];
+    if (!el) { return; }
+    if (el.getAttribute && el.getAttribute('data-brand-kind') !== null) {
+      selectBrandTile(el);
+      return;
+    }
+    if (el.id === 'brand-save') { saveBrand(); return; }
+    if (el.id === 'brand-cancel') { closeBrandEditor(); return; }
+    if (el.id === 'brand-name') { focusEditorField('brand-name'); }
+  }
+
+  function navBrand(dir) {
+    var list = Z.brand || [];
+    var idx = S.idx.brand || 0;
+    var el = list[idx];
+    var start = S.brandGridStart;
+    var count = S.brandGridCount;
+    var pos;
+    var row;
+    var col;
+    blurIfEditorField();
+    if (!el) { return; }
+    if (el.getAttribute && el.getAttribute('data-brand-kind') !== null &&
+        count > 0 && idx >= start && idx < start + count) {
+      pos = idx - start;
+      row = Math.floor(pos / BRAND_COLS);
+      col = pos % BRAND_COLS;
+      if (dir === 'left') {
+        setFocus('brand', col > 0 ? idx - 1 : 0);
+        return;
+      }
+      if (dir === 'right') {
+        setFocus('brand', pos + 1 < count ? idx + 1 : S.brandSaveIdx);
+        return;
+      }
+      if (dir === 'up') {
+        setFocus('brand', row > 0 ? idx - BRAND_COLS : 0);
+        return;
+      }
+      setFocus('brand', pos + BRAND_COLS < count ? idx + BRAND_COLS : S.brandSaveIdx);
+      return;
+    }
+    if (el.id === 'brand-name') {
+      if (dir === 'up') { setFocus('brand', S.brandCancelIdx); return; }
+      setFocus('brand', count > 0 ? start : S.brandSaveIdx);
+      return;
+    }
+    if (el.id === 'brand-cancel') {
+      if (dir === 'down') { setFocus('brand', 0); return; }
+      setFocus('brand', S.brandSaveIdx);
+      return;
+    }
+    if (dir === 'up') {
+      setFocus('brand', count > 0 ? start + count - 1 : 0);
+      return;
+    }
+    if (dir === 'down') {
+      setFocus('brand', S.brandCancelIdx);
+      return;
+    }
+    setFocus('brand', S.brandSaveIdx);
+  }
+
   /* Клавиши редактора и масок обязан увидеть раньше OrbitRemote:
      remote.js слушает document во всплывающей фазе. */
   function swallowKey(e) {
@@ -1659,7 +2438,9 @@
         return;
       }
       black = window.OrbitBlackout;
-      if (black && hasFn(black, 'isEditing') && black.isEditing() &&
+      /* пока открыт редактор, стрелки/OK/BACK принадлежат форме, а не
+         маскам: иначе blackout съедал бы навигацию модальной накладки */
+      if (black && !editorOpen() && hasFn(black, 'isEditing') && black.isEditing() &&
           hasFn(black, 'key') && black.key(e)) {
         swallowKey(e);
       }
@@ -2055,8 +2836,20 @@
      8. плеер
      ------------------------------------------------------------ */
 
+  /* Спиннер не должен мигать на каждом коротком подвисании: hls.js
+     перезапускает пайплайн примерно через 500 мс после ошибки кадра,
+     и waiting успевает показать значок, хотя картинка возвращается
+     сама. Показ откладываем, а скрытие снимает и отложенный показ. */
+  var SPINNER_DELAY_MS = 600;
+
   function setSpinner(visible) {
+    if (!visible) { clearTimeout(S.timers.spinner); }
     toggleClass($('spinner'), 'is-on', !!visible);
+  }
+
+  function armSpinner() {
+    clearTimeout(S.timers.spinner);
+    S.timers.spinner = setTimeout(function () { setSpinner(true); }, SPINNER_DELAY_MS);
   }
 
   function videoEl() { return $('video'); }
@@ -2414,12 +3207,12 @@
     if (target < min) { target = min; }
     if (target > max) { target = max; }
     if (Math.abs(target - b.current) < 0.25) {
-      toast(delta < 0 ? 'Начало буфера' : 'Прямой эфир');
+      toast(delta < 0 ? tr('toast.bufferStart') : tr('toast.live'));
       return;
     }
     var ok = false;
     try { ok = p.seekTo(target); } catch (e) { note(e); ok = false; }
-    if (ok === false) { toast('Перемотка недоступна'); return; }
+    if (ok === false) { toast(tr('toast.timewarpUnavailable')); return; }
     syncTimewarp();
   }
 
@@ -2432,13 +3225,13 @@
       if (hasFn(p, 'goLive')) { ok = p.goLive(); }
       else if (hasFn(p, 'seekTo') && b) { ok = p.seekTo(b.end); }
     } catch (e) { note(e); ok = false; }
-    if (ok === false) { toast('Прямой эфир недоступен'); return; }
+    if (ok === false) { toast(tr('toast.liveUnavailable')); return; }
     if (S.paused) {
       togglePlay();            /* resume() контроллера; панель скроется */
     } else {
       syncTimewarp();
     }
-    toast('Прямой эфир');
+    toast(tr('toast.live'));
   }
 
   /* Сторож первого кадра.
@@ -2738,6 +3531,7 @@
        под гидом/поиском и стрелки не умирали в чужой зоне. */
     if (S.guideOpen) { closeGuide(); }
     if (S.searchOpen) { closeSearch(); }
+    closeEditors();
     closeSettings();
     closeQuality();
     /* #error-card живёт на уровне сцены — переключать экран не нужно,
@@ -2840,14 +3634,19 @@
 
     on(v, 'waiting', function () {
       showUi();
-      if (!S.paused) { setSpinner(true); armStallWatch(); }
+      if (!S.paused) { armSpinner(); armStallWatch(); }
     });
     on(v, 'stalled', function () {
       showUi();
-      if (!S.paused) { setSpinner(true); armStallWatch(); }
+      if (!S.paused) { armSpinner(); armStallWatch(); }
     });
-    /* время идёт — буферизация жива, сторож зависания не нужен */
-    on(v, 'timeupdate', function () { if (!S.paused) { clearStallWatch(); } });
+    /* Время идёт — поток жив: сторож зависания не нужен, а спиннер,
+       оставшийся от внутреннего перезапуска hls.js (событие playing
+       после него не приходит), обязан исчезнуть. Это единственное
+       место, где «буферизация» опровергается самим медиастеком. */
+    on(v, 'timeupdate', function () {
+      if (!S.paused) { clearStallWatch(); setSpinner(false); }
+    });
 
     /* Любой признак жизни медиастека продлевает ожидание первого кадра:
        на медленном канале загрузка идёт, но кадра ещё нет. */
@@ -3036,7 +3835,7 @@
       }
       if (what === 'blackout-edit') {
         var bedit = window.OrbitBlackout;
-        cell.textContent = (bedit && bedit.isEditing()) ? 'Выход' : 'Войти';
+        cell.textContent = (bedit && bedit.isEditing()) ? tr('common.exit') : tr('common.enter');
       }
     }
   }
@@ -3078,7 +3877,76 @@
      11. действия фокуса
      ------------------------------------------------------------ */
 
+  /* OK внутри накладки настроек: строка определяется data-setting. */
+  function settingsAct(el) {
+    if (!el) { return; }
+    var what = el.getAttribute('data-setting');
+    if (what === 'anim') { setAnimations(!S.animations); return; }
+    if (what === 'oled') { setOled(!S.oled); return; }
+    if (what === 'lang') { cycleLocale(); return; }
+    if (what === 'accent') { openThemeEditor('global'); return; }
+    if (what === 'accent-ch') { openThemeEditor('ch'); return; }
+    if (what === 'accent-folder') { openThemeEditor('folder'); return; }
+    if (what === 'custom-add') { openCustomEditor(); return; }
+    if (what === 'branding') { openBrandEditor(); return; }
+    if (what === 'blackout') {
+      if (!window.OrbitBlackout) {
+        toast(tr('error.moduleMissing', { module: 'js/blackout.js' }));
+        return;
+      }
+      window.OrbitBlackout.setEnabled(!window.OrbitBlackout.isEnabled());
+      syncSettings();
+      return;
+    }
+    if (what === 'blackout-edit') {
+      var black = window.OrbitBlackout;
+      if (!black) {
+        toast(tr('error.moduleMissing', { module: 'js/blackout.js' }));
+        return;
+      }
+      if (black.isEditing()) {
+        black.setEditing(false);
+        syncSettings();
+        return;
+      }
+      if (!black.isEnabled()) {
+        /* редактор существует только поверх включённых меток */
+        black.setEnabled(true);
+      }
+      if (!black.setEditing(true)) {
+        toast(tr('toast.selectChannelFirst'));
+        syncSettings();
+        return;
+      }
+      closeSettings();
+      goPlayer();
+      syncSettings();
+      return;
+    }
+    if (what === 'quality') {
+      /* провайдер задаёт качество (один поток без читаемого ключа):
+         меню строить не из чего — честно говорим и оставляем настройки
+         открытыми, иначе строка «Качество» выглядит как пустышка */
+      var qch = currentChannel();
+      if (qch && !hasReadableQuality(qch)) {
+        toast(tr('quality.setByProvider'));
+        return;
+      }
+      /* лоток качества живёт в экране плеера: из панели каналов сначала
+         переходим туда, иначе setFocus('quality') упадёт на пустой зоне */
+      var fromPanel = S.screen !== 'player';
+      closeSettings();
+      if (fromPanel) { goPlayer(); }
+      openQuality();
+      return;
+    }
+  }
+
   function act() {
+    /* Редакторы — модальные накладки уровня сцены: пока открыт любой,
+       OK работает только в его зоне. */
+    if (S.customEditorOpen) { customAct(); return; }
+    if (S.brandEditorOpen) { brandAct(); return; }
     if (S.guideOpen) {
       if (GUIDE) { GUIDE.activate(); }
       return;
@@ -3090,6 +3958,16 @@
     if (S.errorMode) {
       if (S.zone === 'error') { retry(); }
       else { setFocus('error', 0); }
+      return;
+    }
+
+    /* Настройки — накладка уровня сцены: она висит поверх ЛЮБОГО экрана,
+       включая «Главную». Поэтому зона настроек проверяется до ветвления
+       по экранам — иначе OK на «Главной» уходил в лендинг и параметр не
+       выбирался. trayVisible — второй признак: S.zone может остаться
+       'settings' после закрытия, и мёртвая зона не должна ловить OK. */
+    if (S.zone === 'settings' && trayVisible('settings')) {
+      settingsAct(Z.settings[S.idx.settings || 0]);
       return;
     }
 
@@ -3142,6 +4020,10 @@
     }
 
     if (zone === 'channels') {
+      /* Папка-категория: OK раскрывает её в панели, а не запускает канал.
+         Отдельная ветка до data-ch: у тайла его нет, parseInt дал бы NaN. */
+      var folderId = el.getAttribute('data-folder');
+      if (folderId) { openFolder(folderId); return; }
       var target = parseInt(el.getAttribute('data-ch'), 10);
       selectChannel(target);
       goPlayer();
@@ -3155,67 +4037,6 @@
       if (el.id === 'btn-search') { openSearch(); return; }
       openSettings();
       return;
-    }
-
-    if (zone === 'settings') {
-      var what = el.getAttribute('data-setting');
-      if (what === 'anim') { setAnimations(!S.animations); return; }
-      if (what === 'oled') { setOled(!S.oled); return; }
-      if (what === 'lang') { cycleLocale(); return; }
-      if (what === 'accent') { openThemeEditor('global'); return; }
-      if (what === 'accent-ch') { openThemeEditor('ch'); return; }
-      if (what === 'accent-folder') { openThemeEditor('folder'); return; }
-      if (what === 'blackout') {
-        if (!window.OrbitBlackout) {
-          toast(tr('error.moduleMissing', { module: 'js/blackout.js' }));
-          return;
-        }
-        window.OrbitBlackout.setEnabled(!window.OrbitBlackout.isEnabled());
-        syncSettings();
-        return;
-      }
-      if (what === 'blackout-edit') {
-        var black = window.OrbitBlackout;
-        if (!black) {
-          toast(tr('error.moduleMissing', { module: 'js/blackout.js' }));
-          return;
-        }
-        if (black.isEditing()) {
-          black.setEditing(false);
-          syncSettings();
-          return;
-        }
-        if (!black.isEnabled()) {
-          /* редактор существует только поверх включённых меток */
-          black.setEnabled(true);
-        }
-        if (!black.setEditing(true)) {
-          toast('Сначала выберите канал');
-          syncSettings();
-          return;
-        }
-        closeSettings();
-        goPlayer();
-        syncSettings();
-        return;
-      }
-      if (what === 'quality') {
-        /* провайдер задаёт качество (один поток без читаемого ключа):
-           меню строить не из чего — честно говорим и оставляем настройки
-           открытыми, иначе строка «Качество» выглядит как пустышка */
-        var qch = currentChannel();
-        if (qch && !hasReadableQuality(qch)) {
-          toast(tr('quality.setByProvider'));
-          return;
-        }
-        /* лоток качества живёт в экране плеера: из панели каналов сначала
-           переходим туда, иначе setFocus('quality') упадёт на пустой зоне */
-        var fromPanel = S.screen !== 'player';
-        closeSettings();
-        if (fromPanel) { goPlayer(); }
-        openQuality();
-        return;
-      }
     }
   }
 
@@ -3267,7 +4088,20 @@
      если каналов нет (пустой плейлист/фильтр избранного), уходим на
      нижнюю панель, иначе приложение запирается. */
   function focusAfterOverlay() {
-    var under = zoneUnderOverlay();
+    var under;
+    /* «Главная» держит собственное кольцо фокуса: зоны плеера на ней
+       невидимы, поэтому кольцо возвращает перерисовка лендинга. */
+    if (S.screen === 'home') {
+      S.zone = 'home';
+      refreshHome();
+      return;
+    }
+    /* Смена языка под лотком настроек оставила ряд панели на старых
+       подписях папок: пересобираем до возврата кольца. */
+    if (S.screen === 'panel' && railFilter !== railViewKey()) {
+      refreshRail();
+    }
+    under = zoneUnderOverlay();
     if (setFocus(under, S.idx[under])) { return; }
     if (S.screen === 'panel' && setFocus('panelbar', 0)) { return; }
     setFocus('player', S.idx.player);
@@ -3286,6 +4120,8 @@
 
   function nav(dir) {
     if (S.screen === 'splash') { finishSplash(); return; }
+    if (S.customEditorOpen) { navCustom(dir); return; }
+    if (S.brandEditorOpen) { navBrand(dir); return; }
     /* Накладки обрабатываются раньше режима ошибки — так же, как в act()
        и goBack(); иначе стрелки в открытом гиде/поиске умирали. */
     if (S.guideOpen) {
@@ -3294,18 +4130,12 @@
     }
     if (S.searchOpen) { navSearch(dir); return; }
 
-    /* главный экран сам держит цепочку зон и зажимы на краях */
-    if (S.screen === 'home') {
-      if (HOME) { HOME.move(dir); }
-      return;
-    }
-
     var zone = S.zone;
     var idx = S.idx[zone] || 0;
 
-    /* Настройки — накладка поверх ЛЮБОГО экрана, поэтому обрабатываются
-       до ветвления по экранам. */
-    if (zone === 'settings') {
+    /* Настройки — накладка поверх ЛЮБОГО экрана, включая «Главную»,
+       поэтому обрабатываются до ветвления по экранам. */
+    if (zone === 'settings' && trayVisible('settings')) {
       if (dir === 'up') { stepIndex('settings', -1); return; }
       if (dir === 'down') { stepIndex('settings', 1); return; }
       if (dir === 'left' || dir === 'right') {
@@ -3313,6 +4143,12 @@
         focusAfterOverlay();
         return;
       }
+      return;
+    }
+
+    /* главный экран сам держит цепочку зон и зажимы на краях */
+    if (S.screen === 'home') {
+      if (HOME) { HOME.move(dir); }
       return;
     }
 
@@ -3395,8 +4231,19 @@
 
   function goBack() {
     if (S.screen === 'splash') { finishSplash(); return; }
+    /* BACK закрывает редактор и ничего больше не трогает */
+    if (S.customEditorOpen) { closeCustomEditor(); return; }
+    if (S.brandEditorOpen) { closeBrandEditor(); return; }
     if (S.guideOpen) { closeGuide(); return; }
     if (S.searchOpen) { closeSearch(); return; }
+
+    /* Накладка настроек закрывается первой: она висит и над «Главной»,
+       где иначе BACK уходил в лендинг и не закрывал меню. */
+    if (S.zone === 'settings' && trayVisible('settings')) {
+      closeSettings();
+      focusAfterOverlay();
+      return;
+    }
 
     /* BACK на главной отдаёт action exit (обработчик ведёт в плейлист) */
     if (S.screen === 'home') {
@@ -3421,15 +4268,20 @@
       return;
     }
 
-    if (S.zone === 'settings') {
-      closeSettings();
-      focusAfterOverlay();
-      return;
-    }
-
     if (S.zone === 'quality') {
       closeQuality();
       setFocus('player', S.idx.player);
+      return;
+    }
+
+    /* BACK внутри папки-категории возвращает на слой папок, а не в плеер:
+       панель остаётся открытой, кольцо — на тайле только что закрытой
+       папки (openPanel сам ставит позицию 0: у слоя папок нет data-ch) */
+    if (S.screen === 'panel' &&
+        String(S.folderFilter || '').slice(0, 4).toLowerCase() === 'cat:') {
+      var exitedFolder = S.folderFilter;
+      openFolder('all');
+      focusFolderTile(exitedFolder);
       return;
     }
 
@@ -3504,19 +4356,20 @@
       down: act_(function () { nav('down'); }),
       ok: act_(function () { act(); }),
       back: act_(function () { goBack(); }),
-      togglePlay: act_(function () { togglePlay(); }),
-      play: act_(function () { playMedia(); }),
-      pause: act_(function () { pauseMedia(); }),
-      channelUp: act_(function () { channelStep(1); }),
-      channelDown: act_(function () { channelStep(-1); }),
-      mute: act_(function () { toggleMute(); }),
-      red: act_(function () { openSearch(); }),
+      togglePlay: act_(function () { if (editorOpen()) { return; } togglePlay(); }),
+      play: act_(function () { if (editorOpen()) { return; } playMedia(); }),
+      pause: act_(function () { if (editorOpen()) { return; } pauseMedia(); }),
+      channelUp: act_(function () { if (editorOpen()) { return; } channelStep(1); }),
+      channelDown: act_(function () { if (editorOpen()) { return; } channelStep(-1); }),
+      mute: act_(function () { if (editorOpen()) { return; } toggleMute(); }),
+      red: act_(function () { if (editorOpen()) { return; } openSearch(); }),
       green: act_(function () {
+        if (editorOpen()) { return; }
         if (S.guideOpen) { addGuideReminder(); }
         else { toggleFavoriteCurrent(); }
       }),
-      blue: act_(function () { openSettings(); }),
-      info: act_(function () { openGuide(); })
+      blue: act_(function () { if (editorOpen()) { return; } openSettings(); }),
+      info: act_(function () { if (editorOpen()) { return; } openGuide(); })
     });
   }
 
@@ -4350,6 +5203,7 @@
 
   function onLocaleChanged() {
     var api = window.OrbitI18n;
+    var tn;
     if (api && hasFn(api, 'apply')) { api.apply(document); }
     syncSettings();
     renderMute();
@@ -4357,6 +5211,32 @@
     markQuality();
     updateHeader(currentChannel());
     refreshHome();
+    /* Имена папок приходят из модели, а не из data-i18n: после смены языка
+       ряд панели надо пересобрать. Под открытым лотком настроек фокус
+       принадлежит настройкам — откладываем до закрытия (focusAfterOverlay). */
+    if (S.screen === 'panel' && !(S.zone === 'settings' && trayVisible('settings'))) {
+      refreshRail();
+    } else if (S.screen === 'panel') {
+      railFilter = '';
+    }
+    /* открытые редакторы: динамические подписи не живут в data-i18n,
+       их надо переписать вручную и пересобрать зоны под новый текст */
+    if (S.themeEditorOpen) {
+      tn = $('theme-editor-note');
+      if (tn) { tn.textContent = themeNoteText(); }
+    }
+    if (S.customEditorOpen) {
+      showCustomError(S.customErrorKey);
+      renderCustomList();
+      rebuildZones();
+      setFocus('custom', S.idx.custom || 0);
+    }
+    if (S.brandEditorOpen) {
+      renderBrandIcons();
+      rebuildZones();
+      computeBrandGrid();
+      setFocus('brand', S.idx.brand || 0);
+    }
   }
 
   function boot() {
@@ -4595,6 +5475,9 @@
     openQuality: openQuality,
     closeQuality: closeQuality,
     openSettings: openSettings,
+    openCustomEditor: openCustomEditor,
+    openBrandEditor: openBrandEditor,
+    closeEditors: closeEditors,
     loadPlaylistFromUrl: loadPlaylistFromUrl,
     retry: retry,
     openGuide: openGuide,

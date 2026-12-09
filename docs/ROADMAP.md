@@ -359,3 +359,111 @@ lint gate.
   Проверенный пакет `dist/com.orbit.iptv_0.2.0_all.ipk` (493 576 байт, sha256 `9a0a2258…`)
   не тронут. Ограничения эмулятора (4K HEVC, CORS-парсинг мастера → прочерки в мете качества,
   native-video transform, измеренный span timewarp) остаются real-TV-only.
+- **editors + custom HLS engine (post-integration)** — `js/app.js` learns the engine of custom
+  channels: a `custom:` entry whose stream is `*.m3u8` gets `engine:'mse'` in `rawRoster()`.
+  Without it a custom channel was played by the native element and died with
+  `MEDIA_ERR_SRC_NOT_SUPPORTED (4)`: webOS 3.0 does not open an HLS master playlist from
+  `<video src>`, while hls.js parses it itself. Custom-channel editor (`#custom-editor`) and
+  channel name/icon editor (`#brand-editor`) were integrated by the lane into `index.html`,
+  `css/style.css`, `js/app.js`, locales (61 keys × 4 languages), plus `tests/app-editors.test.js`.
+  Lead re-ran on the frozen revision: app-editors 94/94, app-integration 77/77, dom.smoke
+  447/447 PASS; lint gate (ESLint/JSHint/Ruff/Pylint) OK. New package
+  `orbit-ipk-integration/com.orbit.iptv_0.2.0_all.ipk` (619 400 байт,
+  sha256 `d4cea2877570477419dd49bac20dd99c2d2e63edaa02da64dbcf1516a8376bb6`);
+  `tests/test_ipk.py` 26/26 PASS. Emulator E2E (extended, 39 checks) — RESULT: PASS, 0 исключений:
+  добавление канала через настоящий редактор (`custom:3`), запись в `orbit.customchannels.v1`
+  (153 байта), проигрывание через MSE (blob-source, 1280×720, decoded frames растут, err=null),
+  удаление кнопкой строки (ростер 140→139, в хранилище пустой список), branding-редактор
+  сохраняет имя и PNG-иконку и сбрасывает их, quitApp `luna.close` закрывает приложение.
+  Драйвер E2E сделали детерминированным: перед сценарием он удаляет оставшиеся с прошлых
+  прогонов custom-записи и жмёт удаление по id только что добавленного канала — прежние два
+  FAIL были следствием дубликата `E2E Custom` из упавшего прогона, а не дефектом приложения
+  (изолированная проверка: клик по строке удаляет канал за один кадр).
+- **reliability: платформенный MEDIA_ERR_DECODE (эмулятор) и запас перезапусков** — соак 6.5 мин
+  с обрывом NAT-линка показал: эфир переживает 12-секундную потерю сети без карточки и без
+  действий пользователя, но каждые ~66 секунд медиаэлемент отдаёт `MEDIA_ERR_DECODE (3)`.
+  Чистый hls.js 0.14.17 без кода приложения (свой `<video>`, дефолтный конфиг, тот же URL)
+  падает так же ровно на ~65–66 секундах и замирает навсегда, при нуле ошибок hls.js — значит
+  причина в медиабэкенде эмулятора, а не в приложении; приложение как раз и лечит сбой
+  перезапуском пайплайна за 500 мс. Найдена дыра: счётчики попыток (`videoAttempts` и др.)
+  обнулялись только по новому `play()`, поэтому восемь платформенных сбоев за ~9 минут
+  выжигали бюджет и живой поток уходил в карточку «Сигнал потерян». Исправление в
+  `js/mseplayer.js`: сессия, реально показавшая эфир дольше `VIDEO_HEALTHY_SECONDS = 30`,
+  обнуляет все три счётчика попыток (слушатель `timeupdate` снимается вместе с `error`);
+  ранние отказы порог не переходят, бюджет по-прежнему исчерпывается и уходит в резервы.
+  Проверки: mseplayer 370/370 (+8: сброс после здорового показа, повторное исчерпание бюджета,
+  снятие слушателя) и саботаж-тест PASS; линт-гейт OK; app-editors 94/94, app-integration 77/77,
+  dom.smoke 447/447. Пакет пересобран: `orbit-ipk-integration/com.orbit.iptv_0.2.0_all.ipk`
+  (619 830 байт, sha256 `38b0c95396da8012cbfab38686d4d5fcbbb13898936f84a8cde2b86536376636`),
+  `test_ipk.py` 26/26; E2E 39/39 PASS на пересобранном пакете. Итоговый соак 11.8 минут:
+  11 сбоев `MEDIA_ERR_DECODE` пережиты, 12 сессий, экран ни разу не ушёл в errorMode
+  (badSamples 0), в конце эфир идёт (readyState 4, кадры растут); раньше в этой точке
+  уже была бы карточка. Поведение реального ТВ с этим сбоем не проверено — эмулятор лишь
+  подтверждает, что повторяющийся отказ декодера теперь не убивает канал.
+- **reliability addendum: буфер ни при чём** — чистый hls.js с ужатыми потолками
+  (`maxMaxBufferLength 30`, `maxBufferSize 30e6`, `liveBackBufferLength 20`; в SourceBuffer
+  всего 38 c данных) падает с тем же `MEDIA_ERR_DECODE` ровно на 65-й секунде. Значит сбой
+  декодера эмулятора привязан к длительности непрерывного показа, а не к размеру буфера или
+  квоте MSE: уменьшать потолки бессмысленно и вредно для реального ТВ (там нужен запас
+  ~2 минуты). Единственное лекарство — перезапуск пайплайна, который `js/mseplayer.js` и
+  делает за 500 мс; запас попыток после правки не выжигается, пока эфир между сбоями живёт
+  дольше 30 c.
+- **network: только напрямую к CDN, без прокси** — 25 секунд эфира НТВ, снятые CDP `Network`:
+  19 запросов, все на `cdn.ntv.ru` (12 × 200), мастер-плейлист — 200
+  `application/vnd.apple.mpegurl`, сегменты — 200 `video/mp2t` по ~2.8 МБ; других хостов нет.
+  В исходниках приложения нет настройки HTTP-прокси (единственные совпадения «proxy» — это
+  параметр `hls_proxy_host` в самих URL каналов CDN, то есть параметр сервера, а не локальный
+  прокси). Это и есть доказательство цели «НТВ играет домашней сетью без проксирования» на
+  уровне приложения; реальный ТВ подтверждает оператор своим прогоном.
+- **final acceptance на отгруженном пакете (38b0c953)** — 3.5 минуты эфира НТВ: два
+  платформенных `MEDIA_ERR_DECODE` (~66 c) пережиты перезапуском (t продолжал расти после
+  каждого), затем 12-секундный обрыв NAT-линка эмулятора — эфир сам вернулся, `errorMode`
+  ни разу не включался (bad=0, recovered=true), кадры декодируются до конца прогона.
+  Это последняя проверка на артефакте, который оператор ставит на реальный телевизор;
+  дальнейшее подтверждение — прогон на ТВ (LG OLED55E6V, webOS 3.0 05.70.45).
+- **real-TV fixes (2026-12-08)** — four fixes landed and tested this session: (a) landing
+  localization — `js/landing.js` now takes `deps.t`/`OrbitI18n.t`, counts a string as
+  translated only when it is non-empty and differs from the key, otherwise answers from its
+  built-in Russian `FALLBACK_STRINGS`, and all four locales carry the 48 `landing.*` keys
+  (per-language date templates, ru one/few/many, en/kk one/other, zh other); (b) the settings
+  tray opened over «Главная» but OK/BACK/arrows fell through to the landing — the settings
+  branch in `act`/`nav`/`goBack` now runs before the home branch, gated on
+  `trayVisible('settings')`, and `focusAfterOverlay` restores the landing focus ring;
+  (c) theme accent cloned into static CSS — `appendAccentClones()` copies every static rule
+  containing #C89BF0 (hex or `rgb(200,155,240)`, alpha preserved) with the active accent into
+  the generated `<style>`, so bottom icons and folder/channel chrome follow the chosen accent;
+  (d) player spinner — `waiting`/`stalled` arm it with a 600 ms delay and any `timeupdate`
+  proves liveness and clears it, so it cannot hang forever after an internal hls.js restart.
+  Suites green: landing 293, theme 575, i18n 203, app-integration 93 (+11 mutants), dom.smoke
+  447 (+22 mutants), lint gate OK, IPK 624,552 B, test_ipk 26.
+- **on-TV acceptance of the four fixes (2026-12-08)** — LG OLED55E6V, webOS 3.0 05.70.45,
+  build 629,194 B installed through the Dev Manager root SSH session with
+  `luna://com.webos.appInstallService/dev/install`; package files on the TV are byte-identical
+  to the host tree (app.js 227,247 B, en.js 11,155 B, `folders.cat` ×9). Live CDP checks:
+  landing renders English (`HOME Search Guide Settings … Folders All channels … Other`), and
+  `setLocale` en→kk→en repaints the quick row in place; the settings tray over «Главная»
+  opens by OK on Settings, DOWN moves the selection (OLED care → Language), OK on Language
+  cycles the locale; the focused bottom control ring follows the accent live (#f00001 →
+  #00a0ff → #f00001); NTV plays 1920×1080 over MSE with no proxy — currentTime 26.7 → 37.3 s
+  across 10 s of polling, readyState 4, ≈17 s buffered, and the spinner (`#spinner.is-on`)
+  is cleared on the first `timeupdate`.
+- **cold-boot rerun (2026-12-09)** — after an overnight power-off the app was relaunched on
+  the TV: locale `en` and accent `#f00001` persisted, landing fully English with localized
+  folder names; NTV cold-started to readyState 4 in ≈8 s and held 26+ min of continuous
+  playback (currentTime 60 → 1580 s, readyState 4 at every poll, spinner never shown,
+  buffer 10–18 s, zero errors). Resource Timing on the TV itself recorded 150 HLS requests,
+  all to `cdn.ntv.ru` — no local proxy host appears in the page's network tree.
+- **ux-channels category folders (2026-12-08)** — channels are folderized by category by
+  default. `js/folders.js` adds read-only virtual folders `cat:<key>` (trimmed,
+  case-insensitive, unknown key → empty like any bad folder id): a spec with `category`,
+  filtered `sortedChannels`/`groupedChannels`, and `categoryFolders()` — non-empty buckets
+  in taxonomy order with live, id-deduplicated counts. The channel panel's default «Все»
+  view renders category tiles (`.card.is-folder`, `data-folder`, name + count, same 300×360
+  ticket so carousel math is untouched); OK opens the category, BACK returns to the folder
+  layer with the ring on the tile just exited, and the landing «Папки» row lists categories
+  after the smart folders and before custom ones. Category folders map to the existing
+  `folder:<category>` theme scope, so per-folder accents keep working. Evidence: folders
+  287 checks / 38 mutants, app-integration 125 / 19, dom.smoke 470 / 24, landing 293,
+  lint gate OK. On-TV pass on the same build: the panel opens on 9 English category tiles
+  (`data-folder` cat:news…cat:other), OK opens a category (34 news cards), and BACK returns
+  to the folder layer with the ring on the exited tile — verified on cat:other at position 8.

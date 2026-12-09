@@ -977,6 +977,43 @@ img { -webkit-user-drag: none; border: 0; }
   color: #171009;
 }
 
+/* a category folder on the shelf: the channel ticket keeps its exact
+   metrics (300x360, 288 plate, 60 stub) so scrollRail math is untouched.
+   The plate is peat, the name flesh, the count husk; a printed tab at the
+   top is the only new shape, and it takes the sprout on focus. */
+.card.is-folder .card-in {
+  background: #171009;
+  box-shadow: inset 0 0 0 2px rgba(242,229,204,0.16);
+}
+.card.is-folder .card-in:before {
+  content: "";
+  position: absolute;
+  left: 20px;
+  top: 0;
+  width: 128px;
+  height: 30px;
+  background: rgba(242,229,204,0.16);
+  border-radius: 0 0 3px 3px;
+}
+.card.is-folder.is-focused .card-in:before {
+  background: #C89BF0;
+}
+/* the tab owns the top 30px, the name sits in the plate below it */
+.card.is-folder .card-txt {
+  top: 30px;
+  height: 258px;
+  line-height: 258px;
+}
+.card.is-folder .card-folder-count {
+  color: #9C876D;
+  letter-spacing: 0.04em;
+}
+.card.is-folder.is-focused .card-folder-count {
+  background: #C89BF0;
+  border-top-color: rgba(23,16,9,0.35);
+  color: #171009;
+}
+
 #panel-foot {
   position: absolute;
   left: 0;
@@ -1362,3 +1399,57 @@ html[lang="zh"] .panel-hint {
   font-family: "LG Smart UI", "Noto Sans CJK SC", "Noto Sans SC",
     "Source Han Sans SC", "Microsoft YaHei", sans-serif;
 }
+
+/* ============================================================
+   РЕДАКТОРЫ: СЕТКА И МАРКИ
+   ------------------------------------------------------------
+   Компактная стойка настроек (11 строк в 1080px), общий корпус
+   двух редакторов (#custom-editor, #brand-editor), сетка марок
+   и CJK-фолбэк. Печать та же: тёплая чернота, лиловая засечка.
+   ============================================================ */
+
+/* Стойка настроек — плотная: 11 строк по 72px + 8px зазор. */
+#settings-tray .q-pill { height: 72px; }
+#settings-tray .q-pill + .q-pill { margin-top: 8px; }
+#settings-tray .q-label { left: 20px; height: 66px; line-height: 66px; font-size: 28px; }
+#settings-tray .q-value { height: 66px; line-height: 66px; font-size: 22px; }
+
+/* Корпус редакторов списков и брендинга — общая сцена. */
+.editor-modal { position:absolute; top:0; left:0; width:1920px; height:1080px; background:#000000; color:#F2E5CC; font-family:"LG Smart UI","Roboto","Helvetica Neue",Arial,sans-serif; -webkit-user-select:none; user-select:none; z-index:60; visibility:hidden; opacity:0; pointer-events:none; -webkit-transition:opacity 140ms linear, visibility 0s linear 140ms; transition:opacity 140ms linear, visibility 0s linear 140ms; }
+.editor-modal.is-on { visibility:visible; opacity:1; pointer-events:auto; -webkit-transition-delay:0s,0s; transition-delay:0s,0s; }
+.ce-hdr { position:absolute; top:40px; left:48px; width:1824px; height:56px; }
+.ce-title { float:left; font-family:"Potato Display","LG Smart UI",Arial,sans-serif; font-size:44px; line-height:56px; letter-spacing:0.04em; color:#F2E5CC; }
+.ce-note { float:right; font-family:"Potato Display","LG Smart UI",Arial,sans-serif; font-size:24px; line-height:56px; letter-spacing:0.03em; color:#9C876D; }
+.ce-rule { position:absolute; top:104px; left:48px; width:1824px; height:2px; background:#F2E5CC; }
+.ce-body { position:absolute; top:128px; left:48px; width:1824px; height:900px; }
+.ce-field { width:1000px; margin:0 0 12px 0; }
+.ce-label { display:block; height:30px; line-height:30px; font-size:22px; letter-spacing:0.04em; color:#9C876D; }
+.ce-input { display:block; width:976px; height:64px; padding:0 12px; background:#120C07; border:2px solid #5A4A36; border-radius:3px; color:#F2E5CC; font-family:inherit; font-size:28px; letter-spacing:0.01em; outline:none; -webkit-user-select:text; user-select:text; }
+.ce-input.is-focused, .ce-input:focus { border-color:#C89BF0; background:#171009; }
+.ce-input::-webkit-input-placeholder { color:rgba(242,229,204,0.35); }
+.ce-error { width:1000px; min-height:34px; margin:2px 0 6px 0; font-size:22px; line-height:34px; color:#FFB454; visibility:hidden; }
+.ce-error.is-on { visibility:visible; }
+.ce-actions { width:1000px; margin:6px 0 0 0; }
+.ce-btn { display:inline-block; height:56px; margin:0 14px 0 0; padding:0 26px; background:#171009; border:2px solid #5A4A36; border-radius:3px; color:#F2E5CC; font-family:inherit; font-size:24px; cursor:pointer; }
+.ce-btn.is-focused { background:#C89BF0; border-color:#C89BF0; color:#171009; box-shadow:4px 4px 0 rgba(242,229,204,0.78); }
+.ce-list-title { width:1000px; margin:18px 0 6px 0; font-family:"Potato Display","LG Smart UI",Arial,sans-serif; font-size:20px; line-height:30px; letter-spacing:0.08em; color:#9C876D; }
+.ce-list { width:1000px; max-height:210px; overflow-y:auto; overflow-x:hidden; }
+.ce-row { width:1000px; height:52px; }
+.ce-item { float:left; width:800px; height:48px; padding:0 12px; background:transparent; border:0; border-bottom:1px solid rgba(242,229,204,0.12); color:#F2E5CC; font-family:inherit; font-size:20px; text-align:left; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; cursor:pointer; }
+.ce-item.is-focused { background:#C89BF0; color:#171009; }
+.ce-del { float:right; width:180px; height:44px; margin:2px 0 0 0; background:#120C07; border:2px solid #5A4A36; border-radius:3px; color:#FFB454; font-family:inherit; font-size:20px; cursor:pointer; }
+.ce-del.is-focused { background:#FFB454; border-color:#FFB454; color:#171009; box-shadow:4px 4px 0 rgba(242,229,204,0.78); }
+.ce-list-empty { height:44px; line-height:44px; font-size:20px; color:#9C876D; }
+
+/* Сетка марок: плитка 96px, сброс — янтарный. */
+.brand-grid { width:1120px; margin:2px 0 0 0; }
+.brand-group-title { width:1120px; height:30px; margin:12px 0 6px 0; font-family:"Potato Display","LG Smart UI",Arial,sans-serif; font-size:20px; line-height:30px; letter-spacing:0.08em; color:#9C876D; }
+.brand-tile { display:inline-block; vertical-align:top; width:96px; height:96px; margin:0 12px 12px 0; padding:0; background:#171009; border:2px solid #5A4A36; border-radius:4px; color:#F2E5CC; font-family:"LG Smart UI","Roboto",Arial,sans-serif; font-size:44px; line-height:92px; text-align:center; overflow:hidden; cursor:pointer; }
+.brand-tile img { display:block; width:64px; height:64px; margin:14px auto 0 auto; }
+.brand-tile.is-current { border-color:#C89BF0; }
+.brand-tile.is-focused { background:#C89BF0; border-color:#C89BF0; color:#171009; box-shadow:4px 4px 0 rgba(242,229,204,0.78); }
+.brand-tile.is-reset { font-family:"Potato Display","LG Smart UI",Arial,sans-serif; font-size:20px; line-height:92px; color:#FFB454; }
+.brand-tile.is-reset.is-focused { color:#171009; }
+
+/* CJK-фолбэк для новых редакторов. */
+html[lang="zh"] .ce-title, html[lang="zh"] .ce-note, html[lang="zh"] .ce-label, html[lang="zh"] .ce-btn, html[lang="zh"] .ce-item, html[lang="zh"] .ce-del, html[lang="zh"] .brand-group-title, html[lang="zh"] .brand-tile { font-family:"LG Smart UI","Noto Sans CJK SC","Noto Sans SC","Source Han Sans SC","Microsoft YaHei",sans-serif; }

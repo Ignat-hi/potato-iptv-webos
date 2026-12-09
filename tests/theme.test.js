@@ -217,11 +217,15 @@ function makeCanvas() {
 function makeDoc() {
   var doc = {
     canvases: [],
+    /* статические <link> и сгенерированный <style>: движок обходит
+       cssRules, чтобы перекрасить литералы акцента */
+    styleSheets: [],
     head: {
       children: [],
       appendChild: function (element) {
         element.parentNode = doc.head;
         doc.head.children.push(element);
+        if (element.sheet) { doc.styleSheets.push(element.sheet); }
       },
       removeChild: function (element) {
         var index;
@@ -898,6 +902,36 @@ function testApply(env) {
   same('style убран из окна', env.win.document.head.children.length, 0);
 }
 
+/* Статические css/*.css содержат литерал акцента; движок обязан
+   клонировать такие правила с подставленным цветом темы. */
+function testAccentClones(env) {
+  var doc = env.doc;
+  var theme = env.api.create(null);
+  var staticSheet = {
+    cssRules: [
+      { cssText: '.hbtn.is-focused{background-color:rgb(200, 155, 240)}' },
+      { cssText: '.ld-key.is-focused{color:#C89BF0}' },
+      { cssText: '.plain{color:#ffffff}' }
+    ]
+  };
+  doc.styleSheets = [staticSheet];
+  truthy('акцент: apply со статическими листами', theme.apply(doc));
+  var styleEl = doc.head.children[0];
+  var css = styleCss(styleEl);
+  notContains('акцент: по умолчанию клонов нет', css, '.hbtn.is-focused');
+  same('акцент: по умолчанию 45 правил', styleEl.sheet.cssRules.length, 45);
+
+  truthy('акцент: set accent', theme.set('accent', '#86c5e8'));
+  css = styleCss(styleEl);
+  contains('акцент: rgb-форма перекрашена', css,
+    '.hbtn.is-focused{background-color:rgb(134, 197, 232)}');
+  contains('акцент: hex-форма перекрашена', css,
+    '.ld-key.is-focused{color:#86c5e8}');
+  notContains('акцент: чужие правила не клонируются', css, '.plain');
+  same('акцент: токены не потеряны', css.indexOf('.orb-accent{color:#86c5e8}') >= 0,
+    true);
+}
+
 function testPresets(env) {
   var api = env.api;
   var theme = api.create(null);
@@ -1351,6 +1385,7 @@ function runSuite(source) {
   testPersistence(source);
   testStylesheet(env);
   testApply(env);
+  testAccentClones(env);
   testPresets(env);
   testImportExport(env);
   testSubscribe(env);
@@ -1428,7 +1463,7 @@ var MUTATIONS = [
   },
   {
     name: 'apply не пишет CSS',
-    search: "        writeSheet(el);\n        styleEl = el;",
+    search: "        writeSheet(el, target);\n        styleEl = el;",
     replace: "        void 0;\n        styleEl = el;"
   },
   {
@@ -1590,6 +1625,11 @@ var MUTATIONS = [
     name: 'scope-карты не проверяются на контраст',
     search: "    for (index = 0; index < keys.length; index++) {\n      report = validateResolved(",
     replace: "    for (index = 0; index < 0; index++) {\n      report = validateResolved("
+  },
+  {
+    name: 'клоны статических правил не пишутся',
+    search: "    if (!doc || !sheet || !accent || accent === DEFAULTS.accent) { return; }",
+    replace: "    if (true) { return; }"
   }
 ];
 

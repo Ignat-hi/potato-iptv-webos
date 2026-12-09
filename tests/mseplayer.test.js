@@ -14,7 +14,8 @@
  * 40 c / 40 МБ при mediaError), attachMedia/loadSource,
  * MANIFEST_PARSED -> play, seek только для VOD, fatal vs non-fatal,
  * восстановление сети (2 попытки, backoff) и медиа (1 попытка),
- * video.error, pause/resume/isPaused, seekTo с зажимом в буфер,
+ * video.error и обнуление бюджета попыток после здорового показа,
+ * pause/resume/isPaused, seekTo с зажимом в буфер,
  * goLive, buffer/canTimewarp, prefetch (LEVEL_UPDATED, fLoader,
  * кэш-hit, промах в штатный загрузчик, abort), destroy/stop с
  * полным teardown без утечек, качественная карта НТВ из
@@ -660,6 +661,45 @@ function testVideoError(source) {
   same('active() false', c.active(), false);
 }
 
+function testVideoHealthyReset(source) {
+  var fakeLog = { instances: [], destroyed: 0 };
+  var env = makeEnv(source, { hls: makeHlsClass(fakeLog) });
+  var log = hookLog();
+  var c = env.api.create(env.video, log.hooks);
+  var i;
+  c.play('https://cdn.ntv.ru/v.m3u8');
+
+  for (i = 1; i <= 8; i++) {
+    env.video.emit('error');
+    fireTimer(env.log, 500);
+  }
+  same('8 ранних сбоев пережиты без fatal', log.calls.fatal.length, 0);
+  same('восемь перезапусков', log.calls.recover.length, 8);
+
+  /* Сессия реально показала эфир дольше порога — бюджет обнуляется. */
+  env.video.currentTime = 45;
+  env.video.emit('timeupdate');
+  env.video.emit('error');
+  same('после здорового показа ошибка снова лечится', log.calls.recover.length, 9);
+  same('fatal не появился', log.calls.fatal.length, 0);
+  fireTimer(env.log, 500);
+
+  /* После сброса запас снова полный: ещё 7 перезапусков и только
+     девятый по счёту сбой уходит в fatal. */
+  for (i = 1; i <= 7; i++) {
+    env.video.emit('error');
+    fireTimer(env.log, 500);
+  }
+  same('семь сбоев после сброса пережиты', log.calls.fatal.length, 0);
+  env.video.emit('error');
+  same('девятый сбой после сброса -> fatal', log.calls.fatal.length, 1);
+  same('тип videoError', log.calls.fatal[0].type, 'videoError');
+
+  /* Слушатель здорового тика снимается вместе с error. */
+  same('слушатель timeupdate снят', env.video.listenerCount('timeupdate'), 0);
+  c.destroy();
+}
+
 function testTeardown(source) {
   var fakeLog = { instances: [], destroyed: 0 };
   var env = makeEnv(source, { hls: makeHlsClass(fakeLog) });
@@ -1300,6 +1340,7 @@ function runSuite(source) {
   testErrors(source);
   testMediaRecovery(source);
   testVideoError(source);
+  testVideoHealthyReset(source);
   testPauseResume(source);
   testTimewarpApi(source);
   testDegrade(source);

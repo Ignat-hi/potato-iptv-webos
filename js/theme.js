@@ -892,6 +892,99 @@
   }
 
   /* ============================================================
+     Перекраска статических стилей
+     ============================================================ */
+
+  /* css/*.css писались до появления темы и жёстко содержат цвет акцента
+     (#C89BF0): фокус нижней панели, выбранные строки, заголовки. Классы
+     .orb-* до этих правил не дотягиваются, поэтому правила с литералом
+     акцента клонируются в сгенерированный лист (он лежит в head
+     последним) с подставленным текущим акцентом: специфичность та же,
+     порядок документа — «наш» последний. */
+
+  var ACCENT_CACHE = { doc: null, count: -1, texts: [] };
+
+  /* CSSOM отдаёт цвет как rgb(200, 155, 240) даже если в исходнике был
+     hex; поддерживаем обе формы и rgba с альфой. */
+  function hasDefaultAccent(text) {
+    var lower = String(text).toLowerCase();
+    if (lower.indexOf(DEFAULTS.accent) >= 0) { return true; }
+    return /rgba?\(\s*200\s*,\s*155\s*,\s*240\s*[,)]/.test(lower);
+  }
+
+  function accentSwap(text, accent) {
+    var rgb = hexToRgb(accent);
+    var out;
+    if (!rgb) { return text; }
+    out = String(text).replace(/#c89bf0/gi, accent);
+    return out.replace(
+      /rgba?\(\s*200\s*,\s*155\s*,\s*240\s*(,\s*[0-9.]+)?\s*\)/gi,
+      function (match, alpha) {
+        if (alpha) {
+          return 'rgba(' + rgb.r + ', ' + rgb.g + ', ' + rgb.b + alpha + ')';
+        }
+        return 'rgb(' + rgb.r + ', ' + rgb.g + ', ' + rgb.b + ')';
+      }
+    );
+  }
+
+  /* Тексты только тех правил, где встречается акцент по умолчанию.
+     Кэш экономит обход cssRules при каждом движении колеса цвета:
+     статические листы за время жизни экрана не меняются. */
+  function accentRuleTexts(doc, ownSheet) {
+    var sheets = doc && doc.styleSheets;
+    var count = (sheets && typeof sheets.length === 'number') ? sheets.length : 0;
+    var texts = [];
+    var index;
+    var ruleIndex;
+    var sheet;
+    var rules;
+    var rule;
+    var text;
+    if (!count) { return texts; }
+    if (ACCENT_CACHE.doc === doc && ACCENT_CACHE.count === count) {
+      return ACCENT_CACHE.texts;
+    }
+    for (index = 0; index < count; index++) {
+      sheet = sheets[index];
+      if (!sheet || sheet === ownSheet) { continue; }
+      try {
+        rules = sheet.cssRules;
+      } catch (error) {
+        rules = null;      /* чужой origin листа не читается — пропускаем */
+      }
+      if (!rules || typeof rules.length !== 'number') { continue; }
+      for (ruleIndex = 0; ruleIndex < rules.length; ruleIndex++) {
+        rule = rules[ruleIndex];
+        if (!rule || typeof rule.cssText !== 'string') { continue; }
+        text = rule.cssText;
+        if (hasDefaultAccent(text)) { texts.push(text); }
+      }
+    }
+    ACCENT_CACHE.doc = doc;
+    ACCENT_CACHE.count = count;
+    ACCENT_CACHE.texts = texts;
+    return texts;
+  }
+
+  function appendAccentClones(sheet, doc, ownSheet, accent) {
+    var texts;
+    var index;
+    var cloned;
+    if (!doc || !sheet || !accent || accent === DEFAULTS.accent) { return; }
+    texts = accentRuleTexts(doc, ownSheet);
+    for (index = 0; index < texts.length; index++) {
+      cloned = accentSwap(texts[index], accent);
+      if (cloned === texts[index]) { continue; }
+      try {
+        sheet.insertRule(cloned, sheet.cssRules.length);
+      } catch (error) {
+        /* экзотическое правило не имеет права уронить тему */
+      }
+    }
+  }
+
+  /* ============================================================
      Движок
      ============================================================ */
 
@@ -937,10 +1030,11 @@
        insertRule. Текстовый stylesheet() остаётся для экспорта/тестов
        и как fallback для окружений без styleEl.sheet (старые движки,
        фейковый DOM). */
-    function writeSheet(el) {
+    function writeSheet(el, doc) {
       var sheet = el.sheet;
       var rules;
       var index;
+      var accent;
       if (sheet && typeof sheet.insertRule === 'function' &&
           typeof sheet.deleteRule === 'function' &&
           sheet.cssRules && typeof sheet.cssRules.length === 'number') {
@@ -950,6 +1044,9 @@
           for (index = 0; index < rules.length; index++) {
             sheet.insertRule(rules[index], sheet.cssRules.length);
           }
+          /* статические css/*.css с литералом акцента — поверх токенов */
+          accent = globalTokens(state.tokens).accent;
+          appendAccentClones(sheet, doc || styleDoc, sheet, accent);
           return true;
         } catch (error) {
           try {
@@ -965,7 +1062,7 @@
 
     function refresh() {
       if (!styleEl) { return false; }
-      writeSheet(styleEl);
+      writeSheet(styleEl, styleDoc);
       return true;
     }
 
@@ -1264,7 +1361,7 @@
           el.type = 'text/css';
           target.head.appendChild(el);
         }
-        writeSheet(el);
+        writeSheet(el, target);
         styleEl = el;
         styleDoc = target;
         return true;
